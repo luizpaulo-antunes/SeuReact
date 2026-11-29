@@ -3,7 +3,6 @@ package com.seureact.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
@@ -38,11 +37,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -107,7 +104,6 @@ private enum class DualCameraPhase {
     STARTING,
     RECORDING,
     FINALIZING,
-    SAVED,
     UNSUPPORTED,
     ERROR,
 }
@@ -115,6 +111,7 @@ private enum class DualCameraPhase {
 @Composable
 fun DualCameraScreen(
     onBack: () -> Unit,
+    onOpenEditor: (android.net.Uri) -> Unit,
     requestCapturePermissions: ((Boolean) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
@@ -138,7 +135,6 @@ fun DualCameraScreen(
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var nonBlockingMessage by remember { mutableStateOf<String?>(null) }
-    var savedUri by remember { mutableStateOf<Uri?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
     var pipTransform by remember { mutableStateOf(DualCameraPipTransform()) }
     var frontIsPip by remember { mutableStateOf(true) }
@@ -147,7 +143,6 @@ fun DualCameraScreen(
     var recordingStartedAt by remember { mutableLongStateOf(0L) }
     var elapsedMillis by remember { mutableLongStateOf(0L) }
     var confirmStop by remember { mutableStateOf(false) }
-    var leaveAfterFinalize by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
 
     fun applyPip(proposed: DualCameraPipTransform) {
@@ -164,10 +159,9 @@ fun DualCameraScreen(
             }
     }
 
-    fun stopRecording(exitAfter: Boolean = false) {
+    fun stopRecording() {
         if (phase == DualCameraPhase.RECORDING || phase == DualCameraPhase.STARTING) {
             confirmStop = false
-            leaveAfterFinalize = exitAfter
             phase = DualCameraPhase.FINALIZING
             chromeVisible = true
             controller.stop()
@@ -190,11 +184,8 @@ fun DualCameraScreen(
                 },
                 onFinalized = { result ->
                     result.onSuccess { uri ->
-                        savedUri = uri
-                        phase = DualCameraPhase.SAVED
-                        chromeVisible = true
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        if (leaveAfterFinalize) onBack()
+                        onOpenEditor(uri)
                     }.onFailure { error ->
                         errorMessage = error.message ?: "Não foi possível salvar a gravação DualCam."
                         phase = DualCameraPhase.ERROR
@@ -474,45 +465,19 @@ fun DualCameraScreen(
             )
         }
 
-        if (phase == DualCameraPhase.SAVED) {
-            DualCameraSavedCard(
-                onWatch = {
-                    savedUri?.let { uri ->
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(uri, "video/mp4")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                },
-                            )
-                        }.onFailure {
-                            nonBlockingMessage =
-                                "O vídeo continua salvo em Filmes/SeuReact, mas nenhum player pôde ser aberto."
-                        }
-                    }
-                },
-                onRecordAnother = {
-                    savedUri = null
-                    elapsedMillis = 0L
-                    phase = DualCameraPhase.READY
-                },
-                onDone = onBack,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
     }
 
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
             icon = { Icon(Icons.Default.Stop, null) },
-            title = { Text("Parar e salvar a gravação?") },
-            text = { Text("O vídeo será finalizado antes de você sair do DualCam.") },
+            title = { Text("Parar e editar a gravação?") },
+            text = { Text("O vídeo será finalizado e aberto diretamente na pós-edição.") },
             confirmButton = {
                 Button(onClick = {
                     confirmStop = false
-                    stopRecording(exitAfter = true)
-                }) { Text("Parar e salvar") }
+                    stopRecording()
+                }) { Text("Parar e editar") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmStop = false }) { Text("Continuar gravando") }
@@ -567,7 +532,6 @@ private fun DualCameraTopBar(
                     DualCameraPhase.STARTING -> "Iniciando gravação"
                     DualCameraPhase.RECORDING -> "Duas câmeras gravando"
                     DualCameraPhase.FINALIZING -> "Finalizando gravação"
-                    DualCameraPhase.SAVED -> "Vídeo salvo"
                     else -> "Traseira + frontal"
                 },
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -792,49 +756,6 @@ private fun DualCameraStateCard(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text("Voltar ao início") }
             }
-        }
-    }
-}
-
-@Composable
-private fun DualCameraSavedCard(
-    onWatch: () -> Unit,
-    onRecordAnother: () -> Unit,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        tonalElevation = 8.dp,
-    ) {
-        Column(
-            Modifier.navigationBarsPadding().padding(24.dp).verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.Default.CheckCircle, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.secondary)
-            Spacer(Modifier.height(10.dp))
-            Text("Vídeo salvo", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "A gravação está em Filmes/SeuReact e já aparece na sua galeria.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(18.dp))
-            Button(onClick = onWatch, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Assistir vídeo")
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onRecordAnother, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.Default.Videocam, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Gravar outro")
-            }
-            TextButton(onClick = onDone) { Text("Concluir") }
         }
     }
 }

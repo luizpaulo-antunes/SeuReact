@@ -49,9 +49,10 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
     ): ExportResult {
         require(segments.isNotEmpty()) { "A reação não possui conteúdo" }
         val cameraFile = project.cameraVideoPath?.let(::File)
-            ?: error("Arquivo bruto da câmera ausente")
         require(File(project.localSourcePath).canRead()) { "Vídeo original indisponível" }
-        require(cameraFile.canRead() && cameraFile.length() > 0) { "Gravação da câmera indisponível" }
+        if (cameraFile != null) {
+            require(cameraFile.canRead() && cameraFile.length() > 0) { "Gravação da câmera indisponível" }
+        }
 
         val exportDirectory = File(context.cacheDir, "exports").apply { mkdirs() }
         val temporaryOutput = File(exportDirectory, "${project.id}.mp4")
@@ -66,8 +67,9 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         project: ReactionProject,
         segments: List<RenderSegment>,
         captions: List<CaptionCue>,
-        cameraFile: File,
+        cameraFile: File?,
     ): Composition {
+        if (cameraFile == null) return buildFlatComposition(project, segments, captions)
         val stillDirectory = File(context.cacheDir, "stills/${project.id}").apply { mkdirs() }
         val retriever = MediaMetadataRetriever().apply { setDataSource(project.localSourcePath) }
         val encodedWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
@@ -118,7 +120,38 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
             ReactionVideoLayer.CAMERA to cameraSequence,
             ReactionVideoLayer.SOURCE to sourceSequence,
         )
-        val compositionEffects = if (project.captionSettings.enabled && captions.isNotEmpty()) {
+        return Composition.Builder(ReactionVideoLayerOrder.compositionOrder.map(sequences::getValue))
+            .setVideoCompositorSettings(
+                ReactionVideoCompositorSettings(project, segments, sourceDisplaySize, cameraDisplaySize),
+            )
+            .setEffects(captionEffects(project, captions))
+            .build()
+    }
+
+    private fun buildFlatComposition(
+        project: ReactionProject,
+        segments: List<RenderSegment>,
+        captions: List<CaptionCue>,
+    ): Composition {
+        val items = segments.map { segment ->
+            require(segment.sourceMode == SourceRenderMode.PLAYING) {
+                "A pós-edição do DualCam não suporta quadros congelados"
+            }
+            editedVideo(
+                path = project.localSourcePath,
+                startMs = segment.sourceStartMs,
+                endMs = segment.sourceEndMs,
+                volume = if (segment.sourceMuted) 0f else segment.sourceVolume,
+                videoEffects = sourceVideoEffects(segment),
+            )
+        }
+        return Composition.Builder(listOf(EditedMediaItemSequence.withAudioAndVideoFrom(items)))
+            .setEffects(captionEffects(project, captions))
+            .build()
+    }
+
+    private fun captionEffects(project: ReactionProject, captions: List<CaptionCue>): Effects =
+        if (project.captionSettings.enabled && captions.isNotEmpty()) {
             Effects(
                 emptyList(),
                 listOf(OverlayEffect(listOf(CaptionCanvasOverlay(captions, project.captionSettings)))),
@@ -126,13 +159,6 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         } else {
             Effects.EMPTY
         }
-        return Composition.Builder(ReactionVideoLayerOrder.compositionOrder.map(sequences::getValue))
-            .setVideoCompositorSettings(
-                ReactionVideoCompositorSettings(project, segments, sourceDisplaySize, cameraDisplaySize),
-            )
-            .setEffects(compositionEffects)
-            .build()
-    }
 
     private fun videoDisplaySize(file: File): Size {
         val retriever = MediaMetadataRetriever()
@@ -203,7 +229,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
             val initialElapsedUs = segment.pointerMarkerStartedNanos
                 ?.let { (segment.finalStartNanos - it).coerceAtLeast(0L) / 1_000L }
                 ?: 0L
-            add(OverlayEffect(listOf(PointerCanvasOverlay(context, marker, initialElapsedUs))))
+            add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs))))
         }
     }
 

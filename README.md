@@ -29,11 +29,11 @@ Todo evento armazena o tempo final relativo a `elapsedRealtimeNanos` e a posiç�
 
 Pausas são exportadas como imagens com duração; seeks e repetições viram clipes consecutivos do arquivo original. Transformações, mute, volumes, zoom e apontadores são associados ao segmento vigente.
 
-Durante a gravação, a fonte aceita zoom de `1x` a `4x`, troca ao vivo entre as câmeras frontal e traseira e toque para destacar um ponto com os marcadores Toque, Seta ou Clique. A troca reutiliza a mesma gravação CameraX, mantendo áudio e timeline contínuos. Preview e MP4 usam os mesmos vetores e hotspots; na seta, a ponta termina exatamente no local tocado e a cauda se adapta às bordas. Esses efeitos pertencem à composição e aparecem no MP4 sem incluir os controles da interface. A sessão pode ser finalizada para exportar ou descartada, após confirmação, sem gerar um vídeo.
+Durante a gravação, a fonte aceita zoom de `1x` a `4x`, troca ao vivo entre as câmeras frontal e traseira e toque para destacar um ponto com os marcadores Toque, Seta ou Clique. A troca reutiliza a mesma gravação CameraX, mantendo áudio e timeline contínuos. Preview e MP4 usam o mesmo pintor Canvas vetorial e as mesmas curvas de movimento; pressão, trajetória, ondas, glow e partículas são renderizados quadro a quadro sem imagens estáticas. Esses efeitos pertencem à composição e aparecem no MP4 sem incluir os controles da interface. A sessão pode ser finalizada para editar ou descartada, após confirmação, sem gerar um vídeo.
 
 Vídeos locais horizontais, incluindo arquivos em proporções comuns de YouTube como `16:9`, abrem automaticamente em paisagem. O canvas de preparação usa a proporção real da saída; por isso, posição, tamanho e formato circular, quadrado ou arredondado da câmera correspondem ao MP4 exportado. Links, streaming e download direto do YouTube não fazem parte do pipeline offline.
 
-O botão `Gravar com DualCam` abre um fluxo separado, sem vídeo de origem. Quando o aparelho expõe um par concorrente compatível, a câmera traseira ocupa o quadro e a frontal aparece em um círculo que pode ser arrastado, redimensionado e trocado com a câmera principal antes ou durante a gravação. A composição já é gravada em um único MP4; não existe uma etapa posterior de exportação.
+O botão `Gravar com DualCam` abre um fluxo separado, sem vídeo de origem. Quando o aparelho expõe um par concorrente compatível, a câmera traseira ocupa o quadro e a frontal aparece em um círculo que pode ser arrastado, redimensionado e trocado com a câmera principal antes ou durante a gravação. Ao parar, a composição entra automaticamente na pós-edição como uma faixa única; nela é possível dividir, excluir trechos, gerar e estilizar legendas antes de publicar o MP4 em `Filmes/SeuReact`.
 
 ## Requisitos
 
@@ -72,7 +72,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 | MP4 vertical e horizontal | letterbox/crop e orientação corretos |
 | Troca frontal/traseira | um único MP4 legível, áudio contínuo e espelhamento correto por trecho |
 | Estúdio horizontal | abre em paisagem; painel lateral não cobre o canvas; posição da câmera coincide com a saída |
-| DualCam simultâneo | traseira cheia + frontal circular; arrastar, redimensionar e trocar funcionam durante REC; MP4 abre com áudio |
+| DualCam simultâneo | traseira cheia + frontal circular sem distorção; parar abre timeline e legendas; MP4 final abre com áudio |
 | Formato Original | mesma proporção visual da fonte, incluindo rotação 90°/270° |
 | Câmera circular/arredondada | máscara correta no preview e no MP4 |
 | Zoom e apontadores | enquadramento e destaque coincidem com a gravação |
@@ -92,7 +92,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 - O compositor Media3 é uma API marcada como instável; está isolado atrás de `ReactionExporter` para permitir troca por um pipeline MediaCodec/OpenGL próprio.
 - O crop e a máscara da câmera usam um efeito OpenGL que preserva as dimensões recebidas do decoder, evitando renegociação entre segmentos. Valide o pipeline nos aparelhos e GPUs que representam o público-alvo.
 - Arquivos HDR são tratados pelo comportamento padrão do Transformer; a matriz de validação deve incluir aparelhos e codecs usados pelo público-alvo.
-- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.2` deve ser validada fisicamente quanto a enquadramento, proporção, espelhamento e estabilidade térmica antes de virar versão estável.
+- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.7` deve ser validada fisicamente quanto a enquadramento, proporção, espelhamento, pós-edição e estabilidade térmica antes de virar versão estável.
 
 ## Privacidade e arquivos
 

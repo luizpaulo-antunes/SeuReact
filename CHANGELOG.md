@@ -4,6 +4,25 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.7 - 2026-11-29
+
+### Corrigido
+
+- O recorte circular do DualCam agora usa a orientação lógica `9:16`, sem inverter o eixo de crop quando o CameraX entrega uma textura intermediária horizontal.
+- A câmera menor preserva as proporções do rosto na prévia e no MP4, inclusive após mover, redimensionar ou trocar as lentes.
+- Finalizar uma gravação DualCam abre diretamente a pós-edição em vez de encerrar no cartão de vídeo salvo.
+
+### Melhorado
+
+- Toque, Seta e Clique deixaram de usar imagens estáticas e agora são desenhados quadro a quadro em Canvas com glow, trajetória, pressão, ondas e partículas.
+- Preview e MP4 compartilham o mesmo pintor vetorial e a mesma curva temporal, evitando diferença entre o efeito visto durante a gravação e o vídeo exportado.
+- Gravações DualCam entram no editor como uma faixa composta, com timeline, divisão, exclusão de trechos e geração de legendas pelo áudio do próprio vídeo.
+
+### Qualidade
+
+- A geometria do crop não depende mais das dimensões do buffer OpenGL intermediário.
+- Exportador aceita projetos compostos de faixa única sem adicionar uma segunda câmera sobre o DualCam já pronto.
+
 ## 0.3.0-rc.6 - 2026-11-29
 
 ### Adicionado

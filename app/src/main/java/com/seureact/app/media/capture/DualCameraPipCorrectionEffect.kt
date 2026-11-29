@@ -26,8 +26,7 @@ internal class DualCameraPipCorrectionEffect(
         this.transform = DualCameraGeometry.constrain(transform)
     }
 
-    internal fun correction(outputWidth: Int, outputHeight: Int) =
-        DualCameraGeometry.pipCorrection(transform, outputWidth, outputHeight)
+    internal fun correction() = DualCameraGeometry.pipCorrection(transform)
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         DualCameraPipCorrectionShaderProgram(context, useHdr, this)
@@ -50,9 +49,6 @@ private class DualCameraPipCorrectionShaderProgram(
     } catch (error: GlUtil.GlException) {
         throw VideoFrameProcessingException(error)
     }
-    private var outputWidth = 1
-    private var outputHeight = 1
-
     init {
         val identity = GlUtil.create4x4IdentityMatrix()
         glProgram.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
@@ -61,14 +57,12 @@ private class DualCameraPipCorrectionShaderProgram(
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
-        outputWidth = inputWidth.coerceAtLeast(1)
-        outputHeight = inputHeight.coerceAtLeast(1)
         return Size(inputWidth, inputHeight)
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
-            val correction = effect.correction(outputWidth, outputHeight)
+            val correction = effect.correction()
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             glProgram.setFloatsUniform(

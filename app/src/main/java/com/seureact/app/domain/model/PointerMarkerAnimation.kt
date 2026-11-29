@@ -1,6 +1,7 @@
 package com.seureact.app.domain.model
 
 data class PointerMarkerAnimationFrame(
+    val progress: Float,
     val iconAlpha: Float,
     val iconScale: Float,
     val iconOffsetXFactor: Float,
@@ -48,6 +49,7 @@ object PointerMarkerAnimation {
                     0.58f to 0f,
                 )
                 PointerMarkerAnimationFrame(
+                    progress = progress,
                     iconAlpha = iconAlpha,
                     iconScale = entranceScale * pressScale,
                     iconOffsetXFactor = 0f,
@@ -64,6 +66,7 @@ object PointerMarkerAnimation {
             PointerStyle.ARROW -> {
                 val arrival = easeOutBack(segment(progress, 0f, 0.32f))
                 PointerMarkerAnimationFrame(
+                    progress = progress,
                     iconAlpha = iconAlpha,
                     iconScale = entranceScale,
                     iconOffsetXFactor = -0.22f * (1f - arrival),
@@ -87,6 +90,7 @@ object PointerMarkerAnimation {
                 )
                 val burst = ring(progress, 0.08f, 0.5f)
                 PointerMarkerAnimationFrame(
+                    progress = progress,
                     iconAlpha = iconAlpha,
                     iconScale = entranceScale * clickScale,
                     iconOffsetXFactor = 0f,

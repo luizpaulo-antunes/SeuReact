@@ -78,6 +78,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.AdsClick
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -124,8 +127,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
@@ -134,7 +136,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -163,7 +164,6 @@ import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerMarkerAnimation
-import com.seureact.app.domain.model.PointerMarkerAnimationFrame
 import com.seureact.app.domain.model.PointerMarkerLayout
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
@@ -171,13 +171,10 @@ import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
-import com.seureact.app.media.PointerMarkerVisuals
+import com.seureact.app.media.PointerMarkerPainter
 import java.io.File
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -212,7 +209,11 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
             viewModel::openDualCamera,
         )
         AppScreen.STUDIO -> StudioScreen(state, viewModel, requestCapturePermissions)
-        AppScreen.DUAL_CAMERA -> DualCameraScreen(viewModel::backHome, requestCapturePermissions)
+        AppScreen.DUAL_CAMERA -> DualCameraScreen(
+            onBack = viewModel::backHome,
+            onOpenEditor = viewModel::openDualCameraEditor,
+            requestCapturePermissions = requestCapturePermissions,
+        )
         AppScreen.EDITOR -> PostEditorScreen(state, viewModel)
         AppScreen.EXPORT -> ExportScreen(state, viewModel)
     }
@@ -1006,7 +1007,7 @@ private fun SourceInteractionLayer(
             val screenX = transform.focusX + (it.x - transform.focusX) * transform.scale
             val screenY = transform.focusY + (it.y - transform.focusY) * transform.scale
             val screenMarker = it.copy(x = screenX, y = screenY)
-            val markerSizePx = with(density) { 72.dp.toPx() }
+            val markerSizePx = with(density) { 84.dp.toPx() }
             val placement = PointerMarkerLayout.place(screenMarker, width.toFloat(), height.toFloat(), markerSizePx)
             PointerMarkerEffect(
                 marker = screenMarker,
@@ -1024,6 +1025,7 @@ private fun PointerMarkerEffect(
     animationId: Long,
 ) {
     val progress = remember(animationId) { Animatable(0f) }
+    val painter = remember { PointerMarkerPainter() }
     val sizePx = placement.right - placement.left
     val target = Offset(
         x = placement.left + sizePx * placement.pivotFractionX,
@@ -1040,107 +1042,20 @@ private fun PointerMarkerEffect(
             marker.style,
             (progress.value * PointerMarkerAnimation.DURATION_MS).roundToLong(),
         )
-        drawPointerEmphasis(target, sizePx, frame)
-    }
-    PointerMarkerIcon(
-        marker = marker,
-        placement = placement,
-        progress = { progress.value },
-        modifier = Modifier.offset {
-            IntOffset(
-                placement.left.roundToInt(),
-                placement.top.roundToInt(),
-            )
-        },
-    )
-}
-
-@Composable
-private fun PointerMarkerIcon(
-    marker: PointerMarker,
-    placement: com.seureact.app.domain.model.PointerDrawablePlacement,
-    progress: () -> Float,
-    modifier: Modifier = Modifier,
-) {
-    val density = LocalDensity.current
-    val sizePx = placement.right - placement.left
-    Image(
-        painter = painterResource(PointerMarkerVisuals.drawable(marker.style)),
-        contentDescription = pointerStyleLabel(marker.style),
-        modifier = modifier
-            .size(
-                with(density) { (placement.right - placement.left).toDp() },
-                with(density) { (placement.bottom - placement.top).toDp() },
-            )
-            .graphicsLayer {
-                val frame = PointerMarkerAnimation.frame(
-                    marker.style,
-                    (progress() * PointerMarkerAnimation.DURATION_MS).roundToLong(),
-                )
-                alpha = frame.iconAlpha
-                translationX = sizePx * frame.iconOffsetXFactor * placement.scaleX
-                translationY = sizePx * frame.iconOffsetYFactor * placement.scaleY
-                scaleX = placement.scaleX * frame.iconScale
-                scaleY = placement.scaleY * frame.iconScale
-                rotationZ = frame.iconRotationDegrees * placement.scaleX * placement.scaleY
-                transformOrigin = TransformOrigin(placement.pivotFractionX, placement.pivotFractionY)
-            },
-    )
-}
-
-private fun DrawScope.drawPointerEmphasis(
-    target: Offset,
-    markerSize: Float,
-    frame: PointerMarkerAnimationFrame,
-) {
-    drawEmphasisRing(target, markerSize, frame.primaryRingRadiusFactor, frame.primaryRingAlpha)
-    drawEmphasisRing(target, markerSize, frame.secondaryRingRadiusFactor, frame.secondaryRingAlpha)
-    if (frame.burstAlpha > 0f) {
-        val innerRadius = markerSize * (frame.burstRadiusFactor + 0.03f)
-        val outerRadius = innerRadius + markerSize * 0.11f
-        repeat(8) { index ->
-            val angle = index * PI.toFloat() / 4f
-            val start = target + Offset(cos(angle) * innerRadius, sin(angle) * innerRadius)
-            val end = target + Offset(cos(angle) * outerRadius, sin(angle) * outerRadius)
-            drawLine(
-                color = Color.White.copy(alpha = frame.burstAlpha * 0.9f),
-                start = start,
-                end = end,
-                strokeWidth = markerSize * 0.065f,
-            )
-            drawLine(
-                color = MarkerBlue.copy(alpha = frame.burstAlpha),
-                start = start,
-                end = end,
-                strokeWidth = markerSize * 0.032f,
+        drawContext.canvas.nativeCanvas.let { canvas ->
+            painter.draw(
+                canvas = canvas,
+                style = marker.style,
+                targetX = target.x,
+                targetY = target.y,
+                size = sizePx,
+                frame = frame,
+                directionX = placement.scaleX,
+                directionY = if (marker.y > 0.62f) -1f else placement.scaleY,
             )
         }
     }
 }
-
-private fun DrawScope.drawEmphasisRing(
-    target: Offset,
-    markerSize: Float,
-    radiusFactor: Float,
-    alpha: Float,
-) {
-    if (alpha <= 0f) return
-    val radius = markerSize * radiusFactor
-    drawCircle(
-        color = Color.White.copy(alpha = alpha * 0.85f),
-        radius = radius,
-        center = target,
-        style = Stroke(markerSize * 0.07f),
-    )
-    drawCircle(
-        color = MarkerBlue.copy(alpha = alpha),
-        radius = radius,
-        center = target,
-        style = Stroke(markerSize * 0.035f),
-    )
-}
-
-private val MarkerBlue = Color(0xFF2563EB)
 
 @Composable
 private fun CameraOverlay(
@@ -1452,8 +1367,12 @@ private fun RecordingControls(
                             onClick = { viewModel.setPointerStyle(style) },
                             label = { Text(pointerStyleLabel(style)) },
                             leadingIcon = {
-                                Image(
-                                    painterResource(PointerMarkerVisuals.drawable(style)),
+                                Icon(
+                                    imageVector = when (style) {
+                                        PointerStyle.FINGER -> Icons.Default.TouchApp
+                                        PointerStyle.ARROW -> Icons.Default.NorthEast
+                                        PointerStyle.MOUSE -> Icons.Default.AdsClick
+                                    },
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -1727,38 +1646,40 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
                 },
                 update = { it.player = viewModel.player },
             )
-            val normalizedSize = CameraOverlayGeometry.normalizedSize(
-                transform,
-                shape,
-                parentWidth.toFloat() / parentHeight.coerceAtLeast(1),
-            )
-            val cameraWidth = parentWidth * normalizedSize.width
-            val cameraHeight = parentHeight * normalizedSize.height
-            val density = LocalDensity.current
-            val clipShape = when (shape) {
-                CameraShape.CIRCLE -> CircleShape
-                CameraShape.SQUARE -> RoundedCornerShape(0.dp)
-                CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
+            if (project.cameraVideoPath != null) {
+                val normalizedSize = CameraOverlayGeometry.normalizedSize(
+                    transform,
+                    shape,
+                    parentWidth.toFloat() / parentHeight.coerceAtLeast(1),
+                )
+                val cameraWidth = parentWidth * normalizedSize.width
+                val cameraHeight = parentHeight * normalizedSize.height
+                val density = LocalDensity.current
+                val clipShape = when (shape) {
+                    CameraShape.CIRCLE -> CircleShape
+                    CameraShape.SQUARE -> RoundedCornerShape(0.dp)
+                    CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
+                }
+                AndroidView(
+                    modifier = Modifier.offset {
+                        IntOffset(
+                            (parentWidth * transform.centerX - cameraWidth / 2).roundToInt(),
+                            (parentHeight * transform.centerY - cameraHeight / 2).roundToInt(),
+                        )
+                    }.size(with(density) { cameraWidth.toDp() }, with(density) { cameraHeight.toDp() })
+                        .graphicsLayer { scaleX = if (transform.mirrored) -1f else 1f }
+                        .clip(clipShape)
+                        .border(2.dp, Color.White.copy(alpha = 0.9f), clipShape),
+                    factory = {
+                        PlayerView(it).apply {
+                            player = viewModel.editorCameraPlayer
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        }
+                    },
+                    update = { it.player = viewModel.editorCameraPlayer },
+                )
             }
-            AndroidView(
-                modifier = Modifier.offset {
-                    IntOffset(
-                        (parentWidth * transform.centerX - cameraWidth / 2).roundToInt(),
-                        (parentHeight * transform.centerY - cameraHeight / 2).roundToInt(),
-                    )
-                }.size(with(density) { cameraWidth.toDp() }, with(density) { cameraHeight.toDp() })
-                    .graphicsLayer { scaleX = if (transform.mirrored) -1f else 1f }
-                    .clip(clipShape)
-                    .border(2.dp, Color.White.copy(alpha = 0.9f), clipShape),
-                factory = {
-                    PlayerView(it).apply {
-                        player = viewModel.editorCameraPlayer
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    }
-                },
-                update = { it.player = viewModel.editorCameraPlayer },
-            )
             if (project.captionSettings.enabled && activeCaption != null) {
                 EditorCaptionOverlay(project.captionSettings, activeCaption)
             }
@@ -1810,7 +1731,7 @@ private fun EditorTransport(state: MainUiState, viewModel: MainViewModel) {
 
 @Composable
 private fun EditTimeline(state: MainUiState, viewModel: MainViewModel) {
-    val cameraPath = state.project?.cameraVideoPath
+    val thumbnailPath = state.project?.cameraVideoPath ?: state.project?.localSourcePath
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Timeline", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -1838,9 +1759,9 @@ private fun EditTimeline(state: MainUiState, viewModel: MainViewModel) {
                     Box(
                         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     ) {
-                        if (cameraPath != null) {
+                        if (thumbnailPath != null) {
                             TimelineThumbnail(
-                                path = cameraPath,
+                                path = thumbnailPath,
                                 positionUs = clip.startNanos / 1_000L,
                                 modifier = Modifier.fillMaxSize(),
                             )

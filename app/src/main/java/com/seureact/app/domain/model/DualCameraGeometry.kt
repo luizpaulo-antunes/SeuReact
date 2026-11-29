@@ -59,12 +59,9 @@ object DualCameraGeometry {
 
     fun pipCorrection(
         transform: DualCameraPipTransform,
-        outputWidth: Int,
-        outputHeight: Int,
     ): DualCameraPipCorrection {
         val constrained = constrain(transform)
-        val outputAspectRatio = outputWidth.toFloat() / outputHeight.coerceAtLeast(1)
-        val cropScale = CameraOverlayGeometry.centerCropScale(outputAspectRatio, CameraShape.CIRCLE)
+        val cropScale = CameraOverlayGeometry.centerCropScale(PORTRAIT_OUTPUT_ASPECT_RATIO, CameraShape.CIRCLE)
         return DualCameraPipCorrection(
             textureCenterX = constrained.centerX,
             textureCenterY = 1f - constrained.centerY,

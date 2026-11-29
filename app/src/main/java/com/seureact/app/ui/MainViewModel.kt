@@ -150,6 +150,50 @@ class MainViewModel(application: Application, private val container: AppContaine
         mutableState.value = MainUiState(screen = AppScreen.DUAL_CAMERA)
     }
 
+    fun openDualCameraEditor(uri: Uri) {
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(importing = true, message = null)
+            runCatching {
+                val imported = container.sourceImporter.import(uri)
+                val project = imported.copy(
+                    status = ProjectStatus.READY_TO_EXPORT,
+                    outputAspect = OutputAspect.ORIGINAL,
+                    microphoneAudioPath = imported.localSourcePath,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                )
+                repository.createProject(project)
+                repository.appendEvent(
+                    project.id,
+                    TimelineEvent.SessionStarted(
+                        sourcePositionMs = 0L,
+                        sourcePlaying = true,
+                        sourceVolume = 1f,
+                        microphoneVolume = 1f,
+                    ),
+                )
+                repository.appendEvent(
+                    project.id,
+                    TimelineEvent.SessionFinished(
+                        finalTimeNanos = project.metadata.durationMs * 1_000_000L,
+                        sourcePositionMs = project.metadata.durationMs,
+                    ),
+                )
+                withContext(Dispatchers.IO) {
+                    runCatching { getApplication<Application>().contentResolver.delete(uri, null, null) }
+                }
+                project
+            }.onSuccess { project ->
+                loadInPlayer(project)
+                mutableState.value = MainUiState(screen = AppScreen.EDITOR, project = project)
+                loadEditor(project)
+            }.onFailure { error ->
+                mutableState.value = MainUiState(
+                    message = error.message ?: "Não foi possível abrir a gravação DualCam no editor.",
+                )
+            }
+        }
+    }
+
     fun updateSetup(
         shape: CameraShape? = null,
         aspect: OutputAspect? = null,
@@ -701,6 +745,7 @@ class MainViewModel(application: Application, private val container: AppContaine
                 }
             }
             val cues = repository.getCaptionCues(project.id)
+            editorCameraPlayer.clearMediaItems()
             project.cameraVideoPath?.let { path ->
                 editorCameraPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
                 editorCameraPlayer.prepare()
@@ -821,7 +866,9 @@ class MainViewModel(application: Application, private val container: AppContaine
         val segment = state.recordedSegments.firstOrNull {
             located.originalPositionNanos in it.finalStartNanos until it.finalEndNanos
         } ?: state.recordedSegments.lastOrNull()
-        if (forceSeek || kotlin.math.abs(editorCameraPlayer.currentPosition - originalMs) > 350L) {
+        if (state.project?.cameraVideoPath != null &&
+            (forceSeek || kotlin.math.abs(editorCameraPlayer.currentPosition - originalMs) > 350L)
+        ) {
             editorCameraPlayer.seekTo(originalMs)
         }
         val sourcePosition = segment?.let {
@@ -833,7 +880,7 @@ class MainViewModel(application: Application, private val container: AppContaine
         } ?: 0L
         if (forceSeek || kotlin.math.abs(player.currentPosition - sourcePosition) > 350L) player.seekTo(sourcePosition)
         if (state.isEditorPlaying) {
-            editorCameraPlayer.play()
+            if (state.project?.cameraVideoPath != null) editorCameraPlayer.play()
             if (segment?.sourceMode == SourceRenderMode.PLAYING) player.play() else player.pause()
         } else {
             editorCameraPlayer.pause()
