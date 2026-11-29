@@ -53,6 +53,13 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         if (cameraFile != null) {
             require(cameraFile.canRead() && cameraFile.length() > 0) { "Gravação da câmera indisponível" }
         }
+        if (FlatVideoExportPolicy.canReuseOriginal(project, segments, captions)) {
+            val originalUri = Uri.parse(project.sourceUri)
+            if (canRead(originalUri)) {
+                onProgress(100)
+                return ExportResult(originalUri, segments.last().finalEndNanos / 1_000_000L)
+            }
+        }
 
         val exportDirectory = File(context.cacheDir, "exports").apply { mkdirs() }
         val temporaryOutput = File(exportDirectory, "${project.id}.mp4")
@@ -62,6 +69,12 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         val outputUri = withContext(Dispatchers.IO) { copyToGallery(project, temporaryOutput) }
         return ExportResult(outputUri, segments.last().finalEndNanos / 1_000_000L)
     }
+
+    private fun canRead(uri: Uri): Boolean = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            descriptor.statSize != 0L
+        } == true
+    }.getOrDefault(false)
 
     private fun buildComposition(
         project: ReactionProject,

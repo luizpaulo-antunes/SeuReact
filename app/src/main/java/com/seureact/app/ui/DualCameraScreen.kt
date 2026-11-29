@@ -121,7 +121,7 @@ fun DualCameraScreen(
     val controller = remember { DualCameraCaptureController(context.applicationContext) }
     val previewView = remember {
         PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }

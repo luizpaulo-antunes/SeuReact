@@ -20,13 +20,13 @@ internal class DualCameraPipCorrectionEffect(
     initialTransform: DualCameraPipTransform,
 ) : GlEffect {
     @Volatile
-    private var transform = DualCameraGeometry.constrain(initialTransform)
+    private var correction = DualCameraGeometry.pipCorrection(initialTransform)
 
     fun updateTransform(transform: DualCameraPipTransform) {
-        this.transform = DualCameraGeometry.constrain(transform)
+        correction = DualCameraGeometry.pipCorrection(transform)
     }
 
-    internal fun correction() = DualCameraGeometry.pipCorrection(transform)
+    internal fun correction() = correction
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         DualCameraPipCorrectionShaderProgram(context, useHdr, this)
@@ -49,6 +49,10 @@ private class DualCameraPipCorrectionShaderProgram(
     } catch (error: GlUtil.GlException) {
         throw VideoFrameProcessingException(error)
     }
+    private val pipCenter = FloatArray(2)
+    private val pipHalfSize = FloatArray(2)
+    private val cropScale = FloatArray(2)
+
     init {
         val identity = GlUtil.create4x4IdentityMatrix()
         glProgram.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
@@ -63,20 +67,17 @@ private class DualCameraPipCorrectionShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val correction = effect.correction()
+            pipCenter[0] = correction.textureCenterX
+            pipCenter[1] = correction.textureCenterY
+            pipHalfSize[0] = correction.textureHalfWidth
+            pipHalfSize[1] = correction.textureHalfHeight
+            cropScale[0] = correction.cropScaleX
+            cropScale[1] = correction.cropScaleY
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatsUniform(
-                "uPipCenter",
-                floatArrayOf(correction.textureCenterX, correction.textureCenterY),
-            )
-            glProgram.setFloatsUniform(
-                "uPipHalfSize",
-                floatArrayOf(correction.textureHalfWidth, correction.textureHalfHeight),
-            )
-            glProgram.setFloatsUniform(
-                "uCropScale",
-                floatArrayOf(correction.cropScaleX, correction.cropScaleY),
-            )
+            glProgram.setFloatsUniform("uPipCenter", pipCenter)
+            glProgram.setFloatsUniform("uPipHalfSize", pipHalfSize)
+            glProgram.setFloatsUniform("uCropScale", cropScale)
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()

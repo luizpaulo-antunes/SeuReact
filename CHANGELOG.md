@@ -4,6 +4,26 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.8 - 2026-11-29
+
+### Corrigido
+
+- O shader que preserva o rosto no círculo do DualCam caiu de duas amostragens da imagem inteira para uma única amostragem por pixel, removendo o principal gargalo de GPU da gravação.
+- Preview e `VideoCapture` agora solicitam a mesma cadência estável de 30 fps, compatível com as câmeras do Redmi 15C, evitando alternância de frame rate entre os dois destinos.
+- Finalizar um DualCam sem cortes nem legendas reutiliza o MP4 original do CameraX, sem recodificar ou alterar seus timestamps.
+
+### Desempenho
+
+- A correção de geometria é recalculada apenas quando a janela menor muda, e não mais a cada frame.
+- Os uniforms OpenGL reutilizam buffers fixos e deixaram de criar arrays durante a gravação.
+- A prévia usa `SurfaceView` quando o aparelho permite, reduzindo latência e uma composição extra de GPU em relação ao `TextureView`.
+- O arquivo bruto do DualCam permanece preservado para exportação direta e como fallback não destrutivo da pós-edição.
+
+### Qualidade
+
+- Testes cobrem o reaproveitamento do vídeo intacto e impedem esse atalho quando existem cortes, legendas ou composição de reação.
+- Ajustes calibrados para o perfil do Redmi 15C: Helio G81-Ultra, Mali-G52 MC2 e captura 720p/1080p limitada a 30 fps.
+
 ## 0.3.0-rc.7 - 2026-11-29
 
 ### Corrigido

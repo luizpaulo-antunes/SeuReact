@@ -178,9 +178,6 @@ class MainViewModel(application: Application, private val container: AppContaine
                         sourcePositionMs = project.metadata.durationMs,
                     ),
                 )
-                withContext(Dispatchers.IO) {
-                    runCatching { getApplication<Application>().contentResolver.delete(uri, null, null) }
-                }
                 project
             }.onSuccess { project ->
                 loadInPlayer(project)

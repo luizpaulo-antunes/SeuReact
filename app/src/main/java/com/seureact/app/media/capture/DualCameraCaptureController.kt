@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Range
 import android.util.Rational
 import android.view.Surface
 import androidx.camera.core.CameraInfo
@@ -95,9 +96,11 @@ class DualCameraCaptureController(private val context: Context) {
             .build()
         val capture = VideoCapture.Builder(recorder)
             .setTargetRotation(targetRotation)
+            .setTargetFrameRate(STABLE_FRAME_RATE)
             .build()
         val previewUseCase = Preview.Builder()
             .setTargetRotation(targetRotation)
+            .setTargetFrameRate(STABLE_FRAME_RATE)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
@@ -352,6 +355,7 @@ class DualCameraCaptureController(private val context: Context) {
         const val BACKGROUND_Z_ORDER = 0
         const val PIP_Z_ORDER = 1
         const val PIP_BORDER_RATIO = 0.035f
+        val STABLE_FRAME_RATE: Range<Int> = Range(30, 30)
         val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
     }
 }
