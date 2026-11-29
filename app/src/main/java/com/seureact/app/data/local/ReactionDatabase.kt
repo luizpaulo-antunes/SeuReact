@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ProjectEntity::class, TimelineEventEntity::class, CaptionCueEntity::class],
-    version = 3,
+    entities = [ProjectEntity::class, TimelineEventEntity::class, CaptionCueEntity::class, EditClipEntity::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class ReactionDatabase : RoomDatabase() {
@@ -20,7 +20,7 @@ abstract class ReactionDatabase : RoomDatabase() {
             context.applicationContext,
             ReactionDatabase::class.java,
             "reactions.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -53,6 +53,27 @@ abstract class ReactionDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_caption_cues_projectId ON caption_cues(projectId)")
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_caption_cues_projectId_startMs ON caption_cues(projectId, startMs)",
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS edit_clips (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        projectId TEXT NOT NULL,
+                        ordinal INTEGER NOT NULL,
+                        startNanos INTEGER NOT NULL,
+                        endNanos INTEGER NOT NULL,
+                        FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_edit_clips_projectId ON edit_clips(projectId)")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_edit_clips_projectId_ordinal ON edit_clips(projectId, ordinal)",
                 )
             }
         }

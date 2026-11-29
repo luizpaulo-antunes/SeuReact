@@ -4,6 +4,25 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.6 - 2026-11-29
+
+### Adicionado
+
+- Estúdio de pós-edição aberto automaticamente ao finalizar uma gravação, antes de qualquer exportação.
+- Preview sincronizado do vídeo original e da câmera, com reprodução, scrub e duração final editada.
+- Timeline não destrutiva com miniaturas, seleção de trechos, divisão no cursor e exclusão de cortes.
+- Geração, ativação, estilo e revisão das legendas dentro do mesmo fluxo de edição.
+
+### Melhorado
+
+- Cortes agora compactam vídeo original, câmera, áudio, marcadores e legendas usando a mesma referência temporal.
+- Projetos prontos ou com falha de exportação voltam ao editor sem perder os arquivos brutos ou os cortes salvos.
+
+### Qualidade
+
+- Banco atualizado para persistir os trechos editados e restaurar a timeline ao reabrir o projeto.
+- Testes cobrem divisão, exclusão, compactação temporal, ajuste das legendas e persistência dos cortes.
+
 ## 0.3.0-rc.5 - 2026-11-29
 
 ### Adicionado

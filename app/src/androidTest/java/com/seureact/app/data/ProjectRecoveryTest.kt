@@ -9,6 +9,7 @@ import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.CaptionStyle
+import com.seureact.app.domain.model.EditClip
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceMetadata
 import kotlinx.coroutines.test.runTest
@@ -68,6 +69,20 @@ class ProjectRecoveryTest {
 
         assertEquals(CaptionStyle.KARAOKE, repository.getProject(project.id)?.captionSettings?.style)
         assertEquals(listOf(cue), repository.getCaptionCues(project.id))
+    }
+
+    @Test
+    fun editClipsPreserveOrderAndTiming() = runTest {
+        val project = project(ProjectStatus.READY_TO_EXPORT)
+        val clips = listOf(
+            EditClip(id = "first", startNanos = 0L, endNanos = 2_000_000_000L),
+            EditClip(id = "last", startNanos = 5_000_000_000L, endNanos = 8_000_000_000L),
+        )
+
+        repository.createProject(project)
+        repository.replaceEditClips(project.id, clips)
+
+        assertEquals(clips, repository.getEditClips(project.id))
     }
 
     private fun project(status: ProjectStatus) = ReactionProject(

@@ -15,6 +15,7 @@ import com.seureact.app.R
 import com.seureact.app.ReactionApplication
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.timeline.TimelineCompiler
+import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.export.ExportFailureFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -31,8 +32,13 @@ class ExportWorker(context: Context, parameters: WorkerParameters) : CoroutineWo
         return try {
             setForeground(foregroundInfo(0))
             container.projectRepository.updateStatus(projectId, ProjectStatus.EXPORTING)
-            val segments = TimelineCompiler().compile(container.projectRepository.getEvents(projectId))
-            val captions = container.projectRepository.getCaptionCues(projectId)
+            val recordedSegments = TimelineCompiler().compile(container.projectRepository.getEvents(projectId))
+            val clips = container.projectRepository.getEditClips(projectId)
+            val segments = TimelineEditor.apply(recordedSegments, clips)
+            val captions = TimelineEditor.applyCaptions(
+                container.projectRepository.getCaptionCues(projectId),
+                clips,
+            )
             val result = container.reactionExporter.export(project, segments, captions) { progress ->
                 setProgress(Data.Builder().putInt(KEY_PROGRESS, progress).build())
                 setForeground(foregroundInfo(progress))

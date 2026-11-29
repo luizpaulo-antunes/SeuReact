@@ -57,6 +57,14 @@ data class CaptionCue(
     val words: List<CaptionWord> = emptyList(),
 )
 
+data class EditClip(
+    val id: String = UUID.randomUUID().toString(),
+    val startNanos: Long,
+    val endNanos: Long,
+) {
+    val durationNanos: Long get() = endNanos - startNanos
+}
+
 data class SourceMetadata(
     val displayName: String,
     val durationMs: Long,

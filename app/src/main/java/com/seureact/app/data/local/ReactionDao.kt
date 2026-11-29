@@ -52,6 +52,21 @@ interface ReactionDao {
     @Query("DELETE FROM caption_cues WHERE id = :id")
     suspend fun deleteCaptionCue(id: String)
 
+    @Query("SELECT * FROM edit_clips WHERE projectId = :projectId ORDER BY ordinal")
+    suspend fun getEditClips(projectId: String): List<EditClipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEditClips(clips: List<EditClipEntity>)
+
+    @Query("DELETE FROM edit_clips WHERE projectId = :projectId")
+    suspend fun deleteEditClips(projectId: String)
+
+    @Transaction
+    suspend fun replaceEditClips(projectId: String, clips: List<EditClipEntity>) {
+        deleteEditClips(projectId)
+        if (clips.isNotEmpty()) insertEditClips(clips)
+    }
+
     @Transaction
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteProject(id: String)

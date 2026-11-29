@@ -2,6 +2,7 @@ package com.seureact.app.data
 
 import com.seureact.app.data.local.ProjectEntity
 import com.seureact.app.data.local.CaptionCueEntity
+import com.seureact.app.data.local.EditClipEntity
 import com.seureact.app.data.local.TimelineEventEntity
 import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraShape
@@ -10,6 +11,7 @@ import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.CaptionStyle
 import com.seureact.app.domain.model.CaptionWord
+import com.seureact.app.domain.model.EditClip
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.PointerMarker
@@ -118,6 +120,20 @@ fun CaptionCueEntity.toDomain() = CaptionCue(
             endMs = parts[1].toLongOrNull() ?: return@mapNotNull null,
         )
     },
+)
+
+fun EditClip.toEntity(projectId: String, ordinal: Int) = EditClipEntity(
+    id = id,
+    projectId = projectId,
+    ordinal = ordinal,
+    startNanos = startNanos,
+    endNanos = endNanos,
+)
+
+fun EditClipEntity.toDomain() = EditClip(
+    id = id,
+    startNanos = startNanos,
+    endNanos = endNanos,
 )
 
 fun TimelineEvent.toEntity(projectId: String): TimelineEventEntity = when (this) {

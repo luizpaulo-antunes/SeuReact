@@ -3,6 +3,7 @@ package com.seureact.app.data
 import com.seureact.app.data.local.ReactionDao
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.EditClip
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.repository.ProjectRepository
@@ -28,6 +29,10 @@ class RoomProjectRepository(private val dao: ReactionDao) : ProjectRepository {
     override suspend fun upsertCaptionCue(projectId: String, cue: CaptionCue) =
         dao.upsertCaptionCue(cue.toEntity(projectId))
     override suspend fun deleteCaptionCue(id: String) = dao.deleteCaptionCue(id)
+    override suspend fun getEditClips(projectId: String): List<EditClip> =
+        dao.getEditClips(projectId).map { it.toDomain() }
+    override suspend fun replaceEditClips(projectId: String, clips: List<EditClip>) =
+        dao.replaceEditClips(projectId, clips.mapIndexed { index, clip -> clip.toEntity(projectId, index) })
     override suspend fun markRecordingProjectsInterrupted() = dao.markRecordingProjectsInterrupted(System.currentTimeMillis())
     override suspend fun deleteProject(id: String) = dao.deleteProject(id)
 }

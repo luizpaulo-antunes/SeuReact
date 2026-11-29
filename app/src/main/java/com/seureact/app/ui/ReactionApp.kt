@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FastForward
@@ -110,6 +112,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,12 +121,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -164,6 +169,7 @@ import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceTransform
+import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
 import com.seureact.app.media.PointerMarkerVisuals
 import java.io.File
@@ -174,6 +180,8 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) -> Unit) -> Unit) {
@@ -205,7 +213,7 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
         )
         AppScreen.STUDIO -> StudioScreen(state, viewModel, requestCapturePermissions)
         AppScreen.DUAL_CAMERA -> DualCameraScreen(viewModel::backHome, requestCapturePermissions)
-        AppScreen.CAPTIONS -> CaptionEditorScreen(state, viewModel)
+        AppScreen.EDITOR -> PostEditorScreen(state, viewModel)
         AppScreen.EXPORT -> ExportScreen(state, viewModel)
     }
     state.message?.takeIf { state.screen != AppScreen.EXPORT }?.let { message ->
@@ -1543,9 +1551,18 @@ private enum class CaptionColorOption(val label: String, val argb: Int) {
     }
 }
 
+private enum class EditorPanel { TIMELINE, CAPTIONS }
+
 @Composable
-private fun CaptionEditorScreen(state: MainUiState, viewModel: MainViewModel) {
+private fun PostEditorScreen(state: MainUiState, viewModel: MainViewModel) {
     val project = state.project ?: return
+    var panel by remember { mutableStateOf(EditorPanel.TIMELINE) }
+    LaunchedEffect(state.isEditorPlaying) {
+        while (state.isEditorPlaying) {
+            viewModel.tickEditor()
+            delay(50)
+        }
+    }
     Scaffold(
         topBar = {
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -1554,173 +1571,297 @@ private fun CaptionEditorScreen(state: MainUiState, viewModel: MainViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = viewModel::backHome) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Salvar e voltar")
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Revisar legendas", style = MaterialTheme.typography.titleMedium)
+                        Text("Pós-edição", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (state.isTranscribing) "Transcrevendo sua fala…" else "${state.captionCues.size} trechos encontrados",
+                            "${formatTime(state.editorDurationMs)} • ${state.editClips.size} ${if (state.editClips.size == 1) "trecho" else "trechos"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = CircleShape,
+                    ) {
+                        Text("RASCUNHO", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
-                Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
+                Button(
+                    onClick = {
+                        if (project.captionSettings.enabled && state.captionCues.any { it.text.isNotBlank() }) {
+                            viewModel.exportWithCaptions()
+                        } else {
+                            viewModel.exportWithoutCaptions()
+                        }
+                    },
+                    enabled = state.editClips.isNotEmpty() && !state.isTranscribing,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp).heightIn(min = 52.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = viewModel::exportWithoutCaptions,
-                        enabled = !state.isTranscribing,
-                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                    ) { Text("Sem legenda") }
-                    Button(
-                        onClick = viewModel::exportWithCaptions,
-                        enabled = !state.isTranscribing && state.captionCues.any { it.text.isNotBlank() },
-                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                    ) {
-                        Icon(Icons.Default.Movie, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Exportar")
-                    }
+                    Icon(Icons.Default.Movie, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Exportar vídeo")
                 }
             }
         },
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { CaptionStylePreview(project.captionSettings, state.captionCues.firstOrNull()) }
+            item { EditorPreview(state, viewModel) }
+            item { EditorTransport(state, viewModel) }
             item {
-                ChoiceRow(
-                    "Modelo",
-                    CaptionStyle.entries,
-                    project.captionSettings.style,
-                    ::captionStyleLabel,
-                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(style = it)) }
-            }
-            item {
-                ChoiceRow(
-                    "Cor do texto",
-                    CaptionColorOption.entries,
-                    CaptionColorOption.closest(project.captionSettings.textColorArgb),
-                    CaptionColorOption::label,
-                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(textColorArgb = it.argb)) }
-            }
-            item {
-                ChoiceRow(
-                    "Destaque",
-                    CaptionColorOption.entries,
-                    CaptionColorOption.closest(project.captionSettings.accentColorArgb),
-                    CaptionColorOption::label,
-                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(accentColorArgb = it.argb)) }
-            }
-            if (project.captionSettings.style == CaptionStyle.BOXED) {
-                item {
-                    ChoiceRow(
-                        "Cor do fundo",
-                        CaptionColorOption.entries,
-                        CaptionColorOption.closest(project.captionSettings.backgroundColorArgb),
-                        CaptionColorOption::label,
-                    ) {
-                        val translucent = (it.argb and 0x00FFFFFF) or 0xB3000000.toInt()
-                        viewModel.updateCaptionSettings(project.captionSettings.copy(backgroundColorArgb = translucent))
-                    }
-                }
-            }
-            item {
-                Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Text("Tamanho ${String.format(java.util.Locale.getDefault(), "%.0f%%", project.captionSettings.textScale * 100)}")
-                    Slider(
-                        value = project.captionSettings.textScale,
-                        onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(textScale = it)) },
-                        valueRange = 0.75f..1.4f,
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = panel == EditorPanel.TIMELINE,
+                        onClick = { panel = EditorPanel.TIMELINE },
+                        label = { Text("Cortes") },
+                        leadingIcon = { Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp)) },
+                        modifier = Modifier.weight(1f),
                     )
-                    Text("Posição vertical")
-                    Slider(
-                        value = project.captionSettings.verticalPosition,
-                        onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(verticalPosition = it)) },
-                        valueRange = 0.22f..0.88f,
+                    FilterChip(
+                        selected = panel == EditorPanel.CAPTIONS,
+                        onClick = { panel = EditorPanel.CAPTIONS },
+                        label = { Text("Legendas") },
+                        leadingIcon = { Icon(Icons.Default.ClosedCaption, null, Modifier.size(18.dp)) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
-            if (state.isTranscribing) {
+            if (panel == EditorPanel.TIMELINE) {
+                item { EditTimeline(state, viewModel) }
                 item {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(18.dp),
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Criando legendas", style = MaterialTheme.typography.titleSmall)
-                                Text("O tempo depende da duração da gravação.", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = viewModel::splitAtPlayhead,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Dividir")
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::deleteSelectedClip,
+                                enabled = state.editClips.size > 1 && state.selectedClipId != null,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Excluir trecho")
                             }
                         }
                     }
                 }
-            }
-            state.captionError?.let { error ->
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                            Text(error, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.height(6.dp))
-                            TextButton(onClick = viewModel::regenerateCaptions) { Text("Tentar novamente") }
-                        }
-                    }
+                    Text(
+                        "Divida no cursor e exclua apenas o trecho selecionado. Os arquivos originais permanecem intactos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                item { CaptionControls(state, project, viewModel) }
+                lazyItems(state.captionCues, key = CaptionCue::id) { cue ->
+                    CaptionCueEditor(cue, viewModel)
                 }
             }
-            if (!state.isTranscribing) {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = viewModel::regenerateCaptions, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Gerar novamente")
-                        }
-                        OutlinedButton(onClick = viewModel::addCaptionCue, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Adicionar")
-                        }
+        }
+    }
+}
+
+@Composable
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
+    val project = state.project ?: return
+    val located = TimelineEditor.locate(state.editClips, state.editorPositionMs * 1_000_000L)
+    val originalNanos = located?.originalPositionNanos ?: 0L
+    val segment = state.recordedSegments.firstOrNull { originalNanos in it.finalStartNanos until it.finalEndNanos }
+        ?: state.recordedSegments.lastOrNull()
+    val transform = segment?.cameraTransform ?: project.cameraTransform
+    val shape = segment?.cameraShape ?: project.cameraShape
+    val sourceTransform = segment?.sourceTransform ?: SourceTransform()
+    val activeCaption = state.captionCues.firstOrNull {
+        originalNanos / 1_000_000L in it.startMs until it.endMs
+    }
+    val outputAspectRatio = CameraOverlayGeometry.outputAspectRatio(project)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 440.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        val availableAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else outputAspectRatio
+        val canvasWidth = if (availableAspect > outputAspectRatio) maxHeight * outputAspectRatio else maxWidth
+        val canvasHeight = if (availableAspect > outputAspectRatio) maxHeight else maxWidth / outputAspectRatio
+        var parentWidth by remember { mutableIntStateOf(1) }
+        var parentHeight by remember { mutableIntStateOf(1) }
+        Box(
+            Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black)
+                .onSizeChanged { parentWidth = it.width; parentHeight = it.height },
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = sourceTransform.scale
+                    scaleY = sourceTransform.scale
+                    transformOrigin = TransformOrigin(sourceTransform.focusX, sourceTransform.focusY)
+                },
+                factory = {
+                    PlayerView(it).apply {
+                        player = viewModel.player
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
-                }
+                },
+                update = { it.player = viewModel.player },
+            )
+            val normalizedSize = CameraOverlayGeometry.normalizedSize(
+                transform,
+                shape,
+                parentWidth.toFloat() / parentHeight.coerceAtLeast(1),
+            )
+            val cameraWidth = parentWidth * normalizedSize.width
+            val cameraHeight = parentHeight * normalizedSize.height
+            val density = LocalDensity.current
+            val clipShape = when (shape) {
+                CameraShape.CIRCLE -> CircleShape
+                CameraShape.SQUARE -> RoundedCornerShape(0.dp)
+                CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
             }
-            lazyItems(state.captionCues, key = CaptionCue::id) { cue ->
+            AndroidView(
+                modifier = Modifier.offset {
+                    IntOffset(
+                        (parentWidth * transform.centerX - cameraWidth / 2).roundToInt(),
+                        (parentHeight * transform.centerY - cameraHeight / 2).roundToInt(),
+                    )
+                }.size(with(density) { cameraWidth.toDp() }, with(density) { cameraHeight.toDp() })
+                    .graphicsLayer { scaleX = if (transform.mirrored) -1f else 1f }
+                    .clip(clipShape)
+                    .border(2.dp, Color.White.copy(alpha = 0.9f), clipShape),
+                factory = {
+                    PlayerView(it).apply {
+                        player = viewModel.editorCameraPlayer
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    }
+                },
+                update = { it.player = viewModel.editorCameraPlayer },
+            )
+            if (project.captionSettings.enabled && activeCaption != null) {
+                EditorCaptionOverlay(project.captionSettings, activeCaption)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorCaptionOverlay(settings: CaptionSettings, cue: CaptionCue) {
+    val alignment = when {
+        settings.verticalPosition < 0.42f -> Alignment.TopCenter
+        settings.verticalPosition < 0.68f -> Alignment.Center
+        else -> Alignment.BottomCenter
+    }
+    Box(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 24.dp), contentAlignment = alignment) {
+        CaptionPreviewText(settings, cue.text)
+    }
+}
+
+@Composable
+private fun EditorTransport(state: MainUiState, viewModel: MainViewModel) {
+    Column {
+        Slider(
+            value = state.editorPositionMs.toFloat().coerceIn(0f, state.editorDurationMs.toFloat()),
+            onValueChange = { viewModel.seekEditor(it.toLong()) },
+            valueRange = 0f..state.editorDurationMs.toFloat().coerceAtLeast(1f),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = viewModel::toggleEditorPlayback, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    if (state.isEditorPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    if (state.isEditorPlaying) "Pausar preview" else "Reproduzir preview",
+                )
+            }
+            Text(
+                "${formatTimePrecise(state.editorPositionMs)} / ${formatTimePrecise(state.editorDurationMs)}",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "Preview",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditTimeline(state: MainUiState, viewModel: MainViewModel) {
+    val cameraPath = state.project?.cameraVideoPath
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Timeline", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(
+                "Toque em um trecho para selecionar",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            state.editClips.forEachIndexed { index, clip ->
+                val selected = clip.id == state.selectedClipId
+                val durationMs = clip.durationNanos / 1_000_000L
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(18.dp),
+                    onClick = { viewModel.selectEditClip(clip.id) },
+                    modifier = Modifier.width((84L + durationMs / 250L).coerceIn(92L, 220L).toInt().dp).height(72.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     ) {
-                        OutlinedTextField(
-                            value = cue.text,
-                            onValueChange = { viewModel.updateCaptionCue(cue, it) },
-                            label = { Text("${formatTime(cue.startMs)} – ${formatTime(cue.endMs)}") },
-                            minLines = 2,
-                            maxLines = 3,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { viewModel.deleteCaptionCue(cue) }) {
-                            Icon(Icons.Default.DeleteOutline, "Excluir legenda")
+                        if (cameraPath != null) {
+                            TimelineThumbnail(
+                                path = cameraPath,
+                                positionUs = clip.startNanos / 1_000L,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                            Brush.linearGradient(
+                                listOf(
+                                        Color.Black.copy(alpha = 0.48f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.42f else 0.12f),
+                                ),
+                            ),
+                        ).padding(10.dp),
+                        ) {
+                            Text("Trecho ${index + 1}", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                            Text(
+                                formatTimePrecise(durationMs),
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = Color.White.copy(alpha = 0.86f),
+                            )
                         }
                     }
                 }
@@ -1730,10 +1871,162 @@ private fun CaptionEditorScreen(state: MainUiState, viewModel: MainViewModel) {
 }
 
 @Composable
+private fun TimelineThumbnail(path: String, positionUs: Long, modifier: Modifier = Modifier) {
+    val thumbnail by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, path, positionUs) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(path)
+                    retriever.getScaledFrameAtTime(
+                        positionUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        240,
+                        135,
+                    )?.asImageBitmap()
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+        }
+    }
+    thumbnail?.let {
+        Image(
+            bitmap = it,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun CaptionControls(state: MainUiState, project: ReactionProject, viewModel: MainViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(18.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Legendas no vídeo", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (state.captionCues.isEmpty()) "Gere automaticamente ou adicione manualmente" else "${state.captionCues.size} trechos de legenda",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = project.captionSettings.enabled,
+                    onCheckedChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(enabled = it)) },
+                )
+            }
+        }
+        CaptionStylePreview(project.captionSettings, state.captionCues.firstOrNull())
+        ChoiceRow("Modelo", CaptionStyle.entries, project.captionSettings.style, ::captionStyleLabel) {
+            viewModel.updateCaptionSettings(project.captionSettings.copy(style = it))
+        }
+        ChoiceRow(
+            "Cor do texto",
+            CaptionColorOption.entries,
+            CaptionColorOption.closest(project.captionSettings.textColorArgb),
+            CaptionColorOption::label,
+        ) { viewModel.updateCaptionSettings(project.captionSettings.copy(textColorArgb = it.argb)) }
+        ChoiceRow(
+            "Destaque",
+            CaptionColorOption.entries,
+            CaptionColorOption.closest(project.captionSettings.accentColorArgb),
+            CaptionColorOption::label,
+        ) { viewModel.updateCaptionSettings(project.captionSettings.copy(accentColorArgb = it.argb)) }
+        if (project.captionSettings.style == CaptionStyle.BOXED) {
+            ChoiceRow(
+                "Cor do fundo",
+                CaptionColorOption.entries,
+                CaptionColorOption.closest(project.captionSettings.backgroundColorArgb),
+                CaptionColorOption::label,
+            ) {
+                val translucent = (it.argb and 0x00FFFFFF) or 0xB3000000.toInt()
+                viewModel.updateCaptionSettings(project.captionSettings.copy(backgroundColorArgb = translucent))
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text("Tamanho ${String.format(java.util.Locale.getDefault(), "%.0f%%", project.captionSettings.textScale * 100)}")
+            Slider(
+                value = project.captionSettings.textScale,
+                onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(textScale = it)) },
+                valueRange = 0.75f..1.4f,
+            )
+            Text("Posição vertical")
+            Slider(
+                value = project.captionSettings.verticalPosition,
+                onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(verticalPosition = it)) },
+                valueRange = 0.22f..0.88f,
+            )
+        }
+        if (state.isTranscribing) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Criando legendas", style = MaterialTheme.typography.titleSmall)
+                        Text("Você pode continuar no editor.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = viewModel::regenerateCaptions, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.captionCues.isEmpty()) "Gerar" else "Gerar novamente")
+                }
+                OutlinedButton(onClick = viewModel::addCaptionCue, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Adicionar")
+                }
+            }
+        }
+        state.captionError?.let { error ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Text(error, Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptionCueEditor(cue: CaptionCue, viewModel: MainViewModel) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = cue.text,
+                onValueChange = { viewModel.updateCaptionCue(cue, it) },
+                label = { Text("${formatTime(cue.startMs)} – ${formatTime(cue.endMs)}") },
+                minLines = 2,
+                maxLines = 3,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { viewModel.deleteCaptionCue(cue) }) {
+                Icon(Icons.Default.DeleteOutline, "Excluir legenda")
+            }
+        }
+    }
+}
+
+@Composable
 private fun CaptionStylePreview(settings: CaptionSettings, cue: CaptionCue?) {
     val text = cue?.text?.takeIf(String::isNotBlank) ?: "Sua legenda aparece assim"
-    val textColor = Color(settings.textColorArgb)
-    val accentColor = Color(settings.accentColorArgb)
     val previewAlignment = when {
         settings.verticalPosition < 0.42f -> Alignment.TopCenter
         settings.verticalPosition < 0.68f -> Alignment.Center
@@ -1741,23 +2034,37 @@ private fun CaptionStylePreview(settings: CaptionSettings, cue: CaptionCue?) {
     }
     Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF171717)) {
         Box(Modifier.fillMaxWidth().height(150.dp).padding(18.dp), contentAlignment = previewAlignment) {
-            Text(
-                text = if (settings.style == CaptionStyle.IMPACT) text.uppercase() else text,
-                color = if (settings.style == CaptionStyle.IMPACT) Color.Black else if (settings.style == CaptionStyle.KARAOKE) accentColor else textColor,
-                fontWeight = if (settings.style == CaptionStyle.MINIMAL) FontWeight.Medium else FontWeight.ExtraBold,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = MaterialTheme.typography.titleLarge.fontSize * settings.textScale,
-                ),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = when (settings.style) {
-                    CaptionStyle.BOXED -> Modifier.background(Color(settings.backgroundColorArgb), RoundedCornerShape(8.dp)).padding(8.dp)
-                    CaptionStyle.IMPACT -> Modifier.background(accentColor, RoundedCornerShape(7.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
-                    else -> Modifier
-                },
-                maxLines = 2,
-            )
+            CaptionPreviewText(settings, text)
         }
     }
+}
+
+@Composable
+private fun CaptionPreviewText(settings: CaptionSettings, text: String) {
+    val accentColor = Color(settings.accentColorArgb)
+    Text(
+        text = if (settings.style == CaptionStyle.IMPACT) text.uppercase() else text,
+        color = when (settings.style) {
+            CaptionStyle.IMPACT -> Color.Black
+            CaptionStyle.KARAOKE -> accentColor
+            else -> Color(settings.textColorArgb)
+        },
+        fontWeight = if (settings.style == CaptionStyle.MINIMAL) FontWeight.Medium else FontWeight.ExtraBold,
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontSize = MaterialTheme.typography.titleLarge.fontSize * settings.textScale,
+        ),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = when (settings.style) {
+            CaptionStyle.BOXED -> Modifier.background(
+                Color(settings.backgroundColorArgb),
+                RoundedCornerShape(8.dp),
+            ).padding(8.dp)
+            CaptionStyle.IMPACT -> Modifier.background(accentColor, RoundedCornerShape(7.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+            else -> Modifier
+        },
+        maxLines = 2,
+    )
 }
 
 @Composable
@@ -1878,6 +2185,15 @@ private fun ExportScreen(state: MainUiState, viewModel: MainViewModel) {
                             Spacer(Modifier.width(8.dp))
                             Text("Compartilhar")
                         }
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            onClick = viewModel::editCompletedProject,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Editar novamente")
+                        }
                     } else {
                         Text(
                             "Você pode tentar novamente sem regravar sua reação.",
@@ -1915,6 +2231,14 @@ private fun ExportScreen(state: MainUiState, viewModel: MainViewModel) {
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0) / 1_000
     return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+private fun formatTimePrecise(milliseconds: Long): String {
+    val safe = milliseconds.coerceAtLeast(0)
+    val minutes = safe / 60_000
+    val seconds = safe % 60_000 / 1_000
+    val tenths = safe % 1_000 / 100
+    return "%02d:%02d.%d".format(minutes, seconds, tenths)
 }
 
 private fun percent(value: Float) = "${(value * 100).roundToInt()}%"

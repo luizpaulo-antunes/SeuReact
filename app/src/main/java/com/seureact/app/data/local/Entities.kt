@@ -65,6 +65,24 @@ data class CaptionCueEntity(
 )
 
 @Entity(
+    tableName = "edit_clips",
+    foreignKeys = [ForeignKey(
+        entity = ProjectEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["projectId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("projectId"), Index(value = ["projectId", "ordinal"], unique = true)],
+)
+data class EditClipEntity(
+    @PrimaryKey val id: String,
+    val projectId: String,
+    val ordinal: Int,
+    val startNanos: Long,
+    val endNanos: Long,
+)
+
+@Entity(
     tableName = "timeline_events",
     foreignKeys = [ForeignKey(
         entity = ProjectEntity::class,

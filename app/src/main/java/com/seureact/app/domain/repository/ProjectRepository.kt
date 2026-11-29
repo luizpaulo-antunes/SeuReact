@@ -2,6 +2,7 @@ package com.seureact.app.domain.repository
 
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.EditClip
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.TimelineEvent
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,8 @@ interface ProjectRepository {
     suspend fun replaceCaptionCues(projectId: String, cues: List<CaptionCue>)
     suspend fun upsertCaptionCue(projectId: String, cue: CaptionCue)
     suspend fun deleteCaptionCue(id: String)
+    suspend fun getEditClips(projectId: String): List<EditClip>
+    suspend fun replaceEditClips(projectId: String, clips: List<EditClip>)
     suspend fun markRecordingProjectsInterrupted()
     suspend fun deleteProject(id: String)
 }

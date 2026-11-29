@@ -2,6 +2,7 @@ package com.seureact.app.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -19,6 +20,7 @@ import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
+import com.seureact.app.domain.model.EditClip
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.PointerMarkerAnimation
@@ -30,6 +32,10 @@ import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.session.RecordingFinalizationPolicy
 import com.seureact.app.domain.session.RecordingCompletionIntent
+import com.seureact.app.domain.timeline.RenderSegment
+import com.seureact.app.domain.timeline.SourceRenderMode
+import com.seureact.app.domain.timeline.TimelineCompiler
+import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
 import com.seureact.app.media.capture.SessionClock
 import com.seureact.app.worker.ExportWorker
@@ -45,7 +51,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppScreen { HOME, STUDIO, DUAL_CAMERA, CAPTIONS, EXPORT }
+enum class AppScreen { HOME, STUDIO, DUAL_CAMERA, EDITOR, EXPORT }
 
 data class MainUiState(
     val screen: AppScreen = AppScreen.HOME,
@@ -69,6 +75,12 @@ data class MainUiState(
     val captionCues: List<CaptionCue> = emptyList(),
     val isTranscribing: Boolean = false,
     val captionError: String? = null,
+    val recordedSegments: List<RenderSegment> = emptyList(),
+    val editClips: List<EditClip> = emptyList(),
+    val selectedClipId: String? = null,
+    val editorPositionMs: Long = 0L,
+    val editorDurationMs: Long = 0L,
+    val isEditorPlaying: Boolean = false,
 )
 
 class MainViewModel(application: Application, private val container: AppContainer) : AndroidViewModel(application) {
@@ -77,6 +89,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     val state: StateFlow<MainUiState> = mutableState.asStateFlow()
     val projects = repository.observeProjects().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val player = ExoPlayer.Builder(application).build()
+    val editorCameraPlayer = ExoPlayer.Builder(application).build()
     private var clock: SessionClock? = null
     private var recordingController: CameraCaptureController? = null
     private var completionIntent = RecordingCompletionIntent.INTERRUPT
@@ -85,6 +98,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     private var finalizationTimeout: Job? = null
     private var pointerClearJob: Job? = null
     private var captionJob: Job? = null
+    private var lastEditorTickMs: Long = 0L
 
     fun importVideo(uri: Uri) {
         viewModelScope.launch {
@@ -107,7 +121,8 @@ class MainViewModel(application: Application, private val container: AppContaine
         val destination = when (project.status) {
             ProjectStatus.PREPARING -> AppScreen.STUDIO
             ProjectStatus.RECORDING -> AppScreen.STUDIO
-            ProjectStatus.READY_TO_EXPORT -> if (project.captionSettings.enabled) AppScreen.CAPTIONS else AppScreen.EXPORT
+            ProjectStatus.READY_TO_EXPORT, ProjectStatus.FAILED -> AppScreen.EDITOR
+            ProjectStatus.INTERRUPTED -> AppScreen.STUDIO
             else -> AppScreen.EXPORT
         }
         mutableState.value = mutableState.value.copy(
@@ -117,7 +132,7 @@ class MainViewModel(application: Application, private val container: AppContaine
             message = project.lastError,
         )
         loadInPlayer(project)
-        if (destination == AppScreen.CAPTIONS) loadCaptions(project)
+        if (destination == AppScreen.EDITOR) loadEditor(project)
         if (project.status == ProjectStatus.EXPORTING) observeExport(project.id)
     }
 
@@ -125,6 +140,7 @@ class MainViewModel(application: Application, private val container: AppContaine
         if (!mutableState.value.isRecording && !mutableState.value.isFinalizing) {
             captionJob?.cancel()
             player.pause()
+            editorCameraPlayer.pause()
             mutableState.value = MainUiState()
         }
     }
@@ -456,7 +472,15 @@ class MainViewModel(application: Application, private val container: AppContaine
     }
 
     fun regenerateCaptions() {
-        mutableState.value.project?.let { generateCaptions(it) }
+        mutableState.value.project?.let { project ->
+            val updated = project.copy(
+                captionSettings = project.captionSettings.copy(enabled = true),
+                updatedAtEpochMs = System.currentTimeMillis(),
+            )
+            mutableState.value = mutableState.value.copy(project = updated)
+            viewModelScope.launch { repository.updateProject(updated) }
+            generateCaptions(updated)
+        }
     }
 
     fun updateCaptionCue(cue: CaptionCue, text: String) {
@@ -477,15 +501,50 @@ class MainViewModel(application: Application, private val container: AppContaine
 
     fun addCaptionCue() {
         val project = mutableState.value.project ?: return
-        val start = (mutableState.value.captionCues.maxOfOrNull(CaptionCue::endMs) ?: 0L) + 1L
+        val start = TimelineEditor.locate(
+            mutableState.value.editClips,
+            mutableState.value.editorPositionMs * 1_000_000L,
+        )?.originalPositionNanos?.div(1_000_000L)
+            ?: ((mutableState.value.captionCues.maxOfOrNull(CaptionCue::endMs) ?: 0L) + 1L)
         val cue = CaptionCue(startMs = start, endMs = start + 2_500L, text = "Nova legenda")
-        mutableState.value = mutableState.value.copy(captionCues = mutableState.value.captionCues + cue)
-        viewModelScope.launch { repository.upsertCaptionCue(project.id, cue) }
+        val updatedProject = project.copy(
+            captionSettings = project.captionSettings.copy(enabled = true),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        mutableState.value = mutableState.value.copy(
+            project = updatedProject,
+            captionCues = mutableState.value.captionCues + cue,
+        )
+        viewModelScope.launch {
+            repository.updateProject(updatedProject)
+            repository.upsertCaptionCue(project.id, cue)
+        }
+    }
+
+    fun editCompletedProject() {
+        val project = mutableState.value.project ?: return
+        val editable = project.copy(
+            status = ProjectStatus.READY_TO_EXPORT,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        mutableState.value = mutableState.value.copy(project = editable)
+        viewModelScope.launch {
+            repository.updateProject(editable)
+            loadEditor(editable)
+        }
     }
 
     fun exportWithCaptions() {
         val project = mutableState.value.project ?: return
-        enqueueExport(project.id)
+        val updated = project.copy(
+            captionSettings = project.captionSettings.copy(enabled = true),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        mutableState.value = mutableState.value.copy(project = updated)
+        viewModelScope.launch {
+            repository.updateProject(updated)
+            enqueueExport(updated.id)
+        }
     }
 
     fun exportWithoutCaptions() {
@@ -508,6 +567,76 @@ class MainViewModel(application: Application, private val container: AppContaine
 
     fun clearMessage() {
         mutableState.value = mutableState.value.copy(message = null)
+    }
+
+    fun seekEditor(positionMs: Long) {
+        val target = positionMs.coerceIn(0L, mutableState.value.editorDurationMs)
+        syncEditorPlayers(target, forceSeek = true)
+    }
+
+    fun toggleEditorPlayback() {
+        if (mutableState.value.isEditorPlaying) {
+            pauseEditorPlayback()
+            return
+        }
+        if (mutableState.value.editorDurationMs <= 0L) return
+        if (mutableState.value.editorPositionMs >= mutableState.value.editorDurationMs) seekEditor(0L)
+        lastEditorTickMs = SystemClock.elapsedRealtime()
+        mutableState.value = mutableState.value.copy(isEditorPlaying = true)
+        syncEditorPlayers(mutableState.value.editorPositionMs, forceSeek = true)
+    }
+
+    fun tickEditor() {
+        if (!mutableState.value.isEditorPlaying) return
+        val now = SystemClock.elapsedRealtime()
+        val delta = (now - lastEditorTickMs).coerceIn(0L, 250L)
+        lastEditorTickMs = now
+        val target = mutableState.value.editorPositionMs + delta
+        if (target >= mutableState.value.editorDurationMs) {
+            syncEditorPlayers(mutableState.value.editorDurationMs, forceSeek = true)
+            pauseEditorPlayback()
+        } else {
+            syncEditorPlayers(target, forceSeek = false)
+        }
+    }
+
+    fun selectEditClip(clipId: String) {
+        val state = mutableState.value
+        var cursor = 0L
+        state.editClips.forEach { clip ->
+            if (clip.id == clipId) {
+                mutableState.value = state.copy(selectedClipId = clipId)
+                seekEditor(cursor / 1_000_000L)
+                return
+            }
+            cursor += clip.durationNanos
+        }
+    }
+
+    fun splitAtPlayhead() {
+        val state = mutableState.value
+        val updated = TimelineEditor.split(state.editClips, state.editorPositionMs * 1_000_000L)
+        if (updated == state.editClips) {
+            mutableState.value = state.copy(message = "Posicione o cursor pelo menos 0,25 s longe da borda do trecho.")
+            return
+        }
+        val selected = TimelineEditor.locate(updated, state.editorPositionMs * 1_000_000L)?.clip?.id
+        persistEditClips(updated, selected)
+    }
+
+    fun deleteSelectedClip() {
+        val state = mutableState.value
+        val selected = state.selectedClipId ?: return
+        val updated = TimelineEditor.delete(state.editClips, selected)
+        if (updated == state.editClips) {
+            mutableState.value = state.copy(message = "O vídeo precisa manter pelo menos um trecho.")
+            return
+        }
+        val durationMs = TimelineEditor.totalDurationNanos(updated) / 1_000_000L
+        val target = state.editorPositionMs.coerceAtMost((durationMs - 1L).coerceAtLeast(0L))
+        val nextSelected = TimelineEditor.locate(updated, target * 1_000_000L)?.clip?.id
+        persistEditClips(updated, nextSelected)
+        seekEditor(target)
     }
 
     private fun completeRecording(projectId: String, captureError: String?) {
@@ -554,29 +683,44 @@ class MainViewModel(application: Application, private val container: AppContaine
                 isDiscarding = false,
                 isPlaying = false,
                 activePointer = null,
-                screen = if (decision.shouldExport && updated?.captionSettings?.enabled == true) {
-                    AppScreen.CAPTIONS
-                } else if (decision.shouldExport) {
-                    AppScreen.EXPORT
-                } else {
-                    AppScreen.STUDIO
-                },
+                screen = if (decision.shouldExport) AppScreen.EDITOR else AppScreen.STUDIO,
                 message = decision.error,
             )
-            if (decision.shouldExport && updated?.captionSettings?.enabled == true) {
-                generateCaptions(updated)
-            } else if (decision.shouldExport) {
-                enqueueExport(projectId)
-            }
+            if (decision.shouldExport && updated != null) loadEditor(updated)
         }
     }
 
-    private fun loadCaptions(project: ReactionProject) {
+    private fun loadEditor(project: ReactionProject) {
         captionJob?.cancel()
         captionJob = viewModelScope.launch {
+            val segments = TimelineCompiler().compile(repository.getEvents(project.id))
+            val storedClips = repository.getEditClips(project.id)
+            val clips = storedClips.ifEmpty {
+                listOfNotNull(TimelineEditor.initialClip(segments)).also {
+                    if (it.isNotEmpty()) repository.replaceEditClips(project.id, it)
+                }
+            }
             val cues = repository.getCaptionCues(project.id)
-            mutableState.value = mutableState.value.copy(captionCues = cues)
-            if (cues.isEmpty()) generateCaptions(project)
+            project.cameraVideoPath?.let { path ->
+                editorCameraPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
+                editorCameraPlayer.prepare()
+                editorCameraPlayer.volume = (project.microphoneVolume * 0.7f).coerceIn(0f, 1f)
+            }
+            player.volume = (project.sourceVolume * 0.7f).coerceIn(0f, 1f)
+            val durationMs = TimelineEditor.totalDurationNanos(clips) / 1_000_000L
+            mutableState.value = mutableState.value.copy(
+                screen = AppScreen.EDITOR,
+                project = project,
+                recordedSegments = segments,
+                editClips = clips,
+                selectedClipId = clips.firstOrNull()?.id,
+                editorPositionMs = 0L,
+                editorDurationMs = durationMs,
+                isEditorPlaying = false,
+                captionCues = cues,
+                captionError = null,
+            )
+            syncEditorPlayers(0L, forceSeek = true)
         }
     }
 
@@ -584,7 +728,6 @@ class MainViewModel(application: Application, private val container: AppContaine
         captionJob?.cancel()
         captionJob = viewModelScope.launch {
             mutableState.value = mutableState.value.copy(
-                screen = AppScreen.CAPTIONS,
                 isTranscribing = true,
                 captionError = null,
             )
@@ -618,6 +761,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     }
 
     private fun enqueueExport(projectId: String) {
+        pauseEditorPlayback()
         val request = OneTimeWorkRequestBuilder<ExportWorker>()
             .setInputData(workDataOf(ExportWorker.KEY_PROJECT_ID to projectId))
             .addTag(workName(projectId))
@@ -656,9 +800,61 @@ class MainViewModel(application: Application, private val container: AppContaine
         player.volume = project.sourceVolume
     }
 
+    private fun persistEditClips(clips: List<EditClip>, selectedClipId: String?) {
+        val project = mutableState.value.project ?: return
+        mutableState.value = mutableState.value.copy(
+            editClips = clips,
+            selectedClipId = selectedClipId,
+            editorDurationMs = TimelineEditor.totalDurationNanos(clips) / 1_000_000L,
+        )
+        viewModelScope.launch { repository.replaceEditClips(project.id, clips) }
+    }
+
+    private fun syncEditorPlayers(positionMs: Long, forceSeek: Boolean) {
+        val state = mutableState.value
+        val located = TimelineEditor.locate(state.editClips, positionMs * 1_000_000L)
+        if (located == null) {
+            mutableState.value = state.copy(editorPositionMs = positionMs)
+            return
+        }
+        val originalMs = located.originalPositionNanos / 1_000_000L
+        val segment = state.recordedSegments.firstOrNull {
+            located.originalPositionNanos in it.finalStartNanos until it.finalEndNanos
+        } ?: state.recordedSegments.lastOrNull()
+        if (forceSeek || kotlin.math.abs(editorCameraPlayer.currentPosition - originalMs) > 350L) {
+            editorCameraPlayer.seekTo(originalMs)
+        }
+        val sourcePosition = segment?.let {
+            if (it.sourceMode == SourceRenderMode.PLAYING) {
+                it.sourceStartMs + (located.originalPositionNanos - it.finalStartNanos) / 1_000_000L
+            } else {
+                it.sourceStartMs
+            }
+        } ?: 0L
+        if (forceSeek || kotlin.math.abs(player.currentPosition - sourcePosition) > 350L) player.seekTo(sourcePosition)
+        if (state.isEditorPlaying) {
+            editorCameraPlayer.play()
+            if (segment?.sourceMode == SourceRenderMode.PLAYING) player.play() else player.pause()
+        } else {
+            editorCameraPlayer.pause()
+            player.pause()
+        }
+        mutableState.value = state.copy(
+            editorPositionMs = positionMs,
+            selectedClipId = located.clip.id,
+        )
+    }
+
+    private fun pauseEditorPlayback() {
+        editorCameraPlayer.pause()
+        player.pause()
+        mutableState.value = mutableState.value.copy(isEditorPlaying = false)
+    }
+
     override fun onCleared() {
         captionJob?.cancel()
         player.release()
+        editorCameraPlayer.release()
         recordingController?.release()
     }
 
