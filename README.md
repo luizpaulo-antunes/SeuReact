@@ -92,8 +92,8 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 - O compositor Media3 é uma API marcada como instável; está isolado atrás de `ReactionExporter` para permitir troca por um pipeline MediaCodec/OpenGL próprio.
 - O crop e a máscara da câmera usam um efeito OpenGL que preserva as dimensões recebidas do decoder, evitando renegociação entre segmentos. Valide o pipeline nos aparelhos e GPUs que representam o público-alvo.
 - Arquivos HDR são tratados pelo comportamento padrão do Transformer; a matriz de validação deve incluir aparelhos e codecs usados pelo público-alvo.
-- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.9` reduz o custo do efeito em tempo real e usa o relógio nativo do Media3 na pós-edição, estando calibrada para validar fluidez, enquadramento, proporção, espelhamento e preview no Redmi 15C antes de virar versão estável.
+- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.10` reduz o custo do efeito em tempo real, usa o relógio nativo do Media3 na pós-edição e corrige o acesso do serviço de voz à rede para validar preview e legendas no Redmi 15C antes de virar versão estável.
 
 ## Privacidade e arquivos
 
-Nenhum dado sai do aparelho. Fontes importadas e brutos ficam em `files/projects/<id>` e não são apagados automaticamente em falhas. O MP4 final é publicado via MediaStore somente depois que a escrita termina.
+Fontes importadas, vídeos brutos, projetos e exportações permanecem no aparelho. Ao solicitar legendas automáticas, o áudio é processado pelo serviço de reconhecimento de voz configurado no Android, que pode usar a internet conforme o provedor e as configurações do aparelho. O MP4 final é publicado via MediaStore somente depois que a escrita termina.

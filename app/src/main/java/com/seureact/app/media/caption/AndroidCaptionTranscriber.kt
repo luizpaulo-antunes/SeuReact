@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -37,10 +38,24 @@ class AndroidCaptionTranscriber(private val context: Context) {
         }
         val pcm = withContext(Dispatchers.IO) { decodeToPcm(input) }
         return try {
-            withTimeout(TRANSCRIPTION_TIMEOUT_MS) { recognize(pcm) }
+            withTimeout(TRANSCRIPTION_TIMEOUT_MS) { recognizeWithRetry(pcm) }
         } finally {
             pcm.file.delete()
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun recognizeWithRetry(audio: PcmAudio): List<CaptionCue> {
+        repeat(MAX_RECOGNITION_ATTEMPTS) { attempt ->
+            try {
+                return recognize(audio)
+            } catch (error: SpeechRecognitionFailure) {
+                val finalAttempt = attempt == MAX_RECOGNITION_ATTEMPTS - 1
+                if (finalAttempt || !SpeechRecognitionErrors.isTransient(error.code)) throw error
+                delay(RECOGNITION_RETRY_DELAY_MS)
+            }
+        }
+        error("Não foi possível iniciar a transcrição.")
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -97,7 +112,7 @@ class AndroidCaptionTranscriber(private val context: Context) {
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
-                override fun onError(error: Int) = finish(IllegalStateException(recognitionError(error)))
+                override fun onError(error: Int) = finish(SpeechRecognitionFailure(error))
                 override fun onResults(results: Bundle) {
                     collect(results)
                     finish()
@@ -201,18 +216,6 @@ class AndroidCaptionTranscriber(private val context: Context) {
         return PcmAudio(outputFile, sampleRate, channelCount, encoding, durationMs)
     }
 
-    private fun recognitionError(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO -> "Não foi possível ler o áudio gravado."
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permissão de áudio indisponível."
-        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-            "O reconhecimento em português não está disponível neste aparelho."
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-            "A transcrição precisa de internet neste aparelho. Verifique a conexão e tente novamente."
-        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-            "Nenhuma fala foi identificada na gravação."
-        else -> "Não foi possível gerar as legendas automaticamente (erro $error)."
-    }
-
     private data class PcmAudio(
         val file: File,
         val sampleRate: Int,
@@ -225,5 +228,42 @@ class AndroidCaptionTranscriber(private val context: Context) {
         const val CODEC_TIMEOUT_US = 10_000L
         const val DEFAULT_WORD_DURATION_MS = 420L
         const val TRANSCRIPTION_TIMEOUT_MS = 5 * 60 * 1_000L
+        const val MAX_RECOGNITION_ATTEMPTS = 2
+        const val RECOGNITION_RETRY_DELAY_MS = 750L
+    }
+}
+
+internal class SpeechRecognitionFailure(val code: Int) :
+    IllegalStateException(SpeechRecognitionErrors.message(code))
+
+internal object SpeechRecognitionErrors {
+    fun isTransient(error: Int): Boolean = error == SpeechRecognizer.ERROR_NETWORK ||
+        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+        error == SpeechRecognizer.ERROR_SERVER ||
+        error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
+
+    fun message(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "Não foi possível ler o áudio gravado."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permissão de áudio indisponível."
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
+            "O serviço de voz deste aparelho não oferece reconhecimento em português."
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+            "O pacote de português do serviço de voz não está disponível neste aparelho."
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+            "O serviço de transcrição demorou para responder. Tente novamente."
+        SpeechRecognizer.ERROR_NETWORK ->
+            "O serviço de transcrição não conseguiu usar a conexão do aparelho. Tente novamente."
+        SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
+            "O serviço de transcrição está temporariamente indisponível. Tente novamente."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+            "O serviço de voz está ocupado. Aguarde alguns segundos e tente novamente."
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ->
+            "O serviço de voz recebeu muitas tentativas. Aguarde um pouco e tente novamente."
+        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+            "Nenhuma fala foi identificada na gravação."
+        SpeechRecognizer.ERROR_CLIENT ->
+            "O serviço de voz deste aparelho não conseguiu processar o áudio gravado."
+        else -> "Não foi possível gerar as legendas automaticamente (erro $error)."
     }
 }

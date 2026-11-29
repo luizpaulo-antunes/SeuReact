@@ -4,6 +4,23 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.10 - 2026-11-29
+
+### Corrigido
+
+- O aplicativo agora declara as permissões normais `INTERNET` e `ACCESS_NETWORK_STATE`, necessárias para o serviço de reconhecimento de voz online gerar legendas.
+- Falhas `ERROR_NETWORK` deixaram de afirmar que o aparelho está sem internet e agora descrevem corretamente que o serviço de transcrição não conseguiu usar a conexão.
+
+### Melhorado
+
+- Erros transitórios de rede, timeout, servidor desconectado ou reconhecedor ocupado recebem uma segunda tentativa automática antes de interromper a geração.
+- Mensagens diferentes identificam falhas de rede, servidor, idioma, excesso de tentativas, áudio e incompatibilidade do serviço de voz.
+
+### Qualidade
+
+- O manifest empacotado foi verificado com as duas permissões de conectividade.
+- Testes cobrem a classificação de falhas transitórias e impedem que indisponibilidade do idioma seja reportada como problema de internet.
+
 ## 0.3.0-rc.9 - 2026-11-29
 
 ### Corrigido
