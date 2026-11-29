@@ -75,6 +75,25 @@ class TimelineEditorTest {
         assertTrue(TimelineEditor.split(original, ms(100)) === original)
     }
 
+    @Test
+    fun `playlist position follows compacted edited timeline`() {
+        val clips = listOf(
+            EditClip(id = "first", startNanos = 0, endNanos = ms(4_000)),
+            EditClip(id = "last", startNanos = ms(7_000), endNanos = ms(10_000)),
+        )
+
+        val result = TimelineEditor.editedPositionNanos(clips, clipIndex = 1, positionInClipNanos = ms(1_000))
+
+        assertEquals(ms(5_000), result)
+    }
+
+    @Test
+    fun `playlist position rejects an unavailable clip`() {
+        val clips = listOf(EditClip(id = "all", startNanos = 0, endNanos = ms(2_000)))
+
+        assertEquals(null, TimelineEditor.editedPositionNanos(clips, clipIndex = 2, positionInClipNanos = 0L))
+    }
+
     private fun segment(startMs: Long, endMs: Long) = RenderSegment(
         finalStartNanos = ms(startMs),
         finalEndNanos = ms(endMs),

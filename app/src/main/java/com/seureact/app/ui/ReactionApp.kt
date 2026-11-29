@@ -1479,7 +1479,7 @@ private fun PostEditorScreen(state: MainUiState, viewModel: MainViewModel) {
     LaunchedEffect(state.isEditorPlaying) {
         while (state.isEditorPlaying) {
             viewModel.tickEditor()
-            delay(50)
+            delay(100)
         }
     }
     Scaffold(

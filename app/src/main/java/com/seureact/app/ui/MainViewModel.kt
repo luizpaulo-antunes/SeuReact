@@ -622,19 +622,25 @@ class MainViewModel(application: Application, private val container: AppContaine
         }
         if (mutableState.value.editorDurationMs <= 0L) return
         if (mutableState.value.editorPositionMs >= mutableState.value.editorDurationMs) seekEditor(0L)
-        lastEditorTickMs = SystemClock.elapsedRealtime()
+        val flatDualCamera = isFlatDualCameraProject(mutableState.value.project)
+        if (!flatDualCamera) lastEditorTickMs = SystemClock.elapsedRealtime()
         mutableState.value = mutableState.value.copy(isEditorPlaying = true)
-        syncEditorPlayers(mutableState.value.editorPositionMs, forceSeek = true)
+        syncEditorPlayers(mutableState.value.editorPositionMs, forceSeek = !flatDualCamera)
     }
 
     fun tickEditor() {
-        if (!mutableState.value.isEditorPlaying) return
+        val state = mutableState.value
+        if (!state.isEditorPlaying) return
+        if (isFlatDualCameraProject(state.project)) {
+            tickFlatDualCameraEditor(state)
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         val delta = (now - lastEditorTickMs).coerceIn(0L, 250L)
         lastEditorTickMs = now
-        val target = mutableState.value.editorPositionMs + delta
-        if (target >= mutableState.value.editorDurationMs) {
-            syncEditorPlayers(mutableState.value.editorDurationMs, forceSeek = true)
+        val target = state.editorPositionMs + delta
+        if (target >= state.editorDurationMs) {
+            syncEditorPlayers(state.editorDurationMs, forceSeek = true)
             pauseEditorPlayback()
         } else {
             syncEditorPlayers(target, forceSeek = false)
@@ -662,7 +668,8 @@ class MainViewModel(application: Application, private val container: AppContaine
             return
         }
         val selected = TimelineEditor.locate(updated, state.editorPositionMs * 1_000_000L)?.clip?.id
-        persistEditClips(updated, selected)
+        pauseEditorPlayback()
+        persistEditClips(updated, selected, state.editorPositionMs)
     }
 
     fun deleteSelectedClip() {
@@ -676,8 +683,8 @@ class MainViewModel(application: Application, private val container: AppContaine
         val durationMs = TimelineEditor.totalDurationNanos(updated) / 1_000_000L
         val target = state.editorPositionMs.coerceAtMost((durationMs - 1L).coerceAtLeast(0L))
         val nextSelected = TimelineEditor.locate(updated, target * 1_000_000L)?.clip?.id
-        persistEditClips(updated, nextSelected)
-        seekEditor(target)
+        pauseEditorPlayback()
+        persistEditClips(updated, nextSelected, target)
     }
 
     private fun completeRecording(projectId: String, captureError: String?) {
@@ -762,7 +769,11 @@ class MainViewModel(application: Application, private val container: AppContaine
                 captionCues = cues,
                 captionError = null,
             )
-            syncEditorPlayers(0L, forceSeek = true)
+            if (isFlatDualCameraProject(project)) {
+                configureFlatDualCameraPlaylist(project, clips, 0L)
+            } else {
+                syncEditorPlayers(0L, forceSeek = true)
+            }
         }
     }
 
@@ -842,13 +853,22 @@ class MainViewModel(application: Application, private val container: AppContaine
         player.volume = project.sourceVolume
     }
 
-    private fun persistEditClips(clips: List<EditClip>, selectedClipId: String?) {
+    private fun persistEditClips(clips: List<EditClip>, selectedClipId: String?, positionMs: Long) {
         val project = mutableState.value.project ?: return
+        val durationMs = TimelineEditor.totalDurationNanos(clips) / 1_000_000L
+        val target = positionMs.coerceIn(0L, durationMs)
         mutableState.value = mutableState.value.copy(
             editClips = clips,
             selectedClipId = selectedClipId,
-            editorDurationMs = TimelineEditor.totalDurationNanos(clips) / 1_000_000L,
+            editorPositionMs = target,
+            editorDurationMs = durationMs,
+            isEditorPlaying = false,
         )
+        if (isFlatDualCameraProject(project)) {
+            configureFlatDualCameraPlaylist(project, clips, target)
+        } else {
+            syncEditorPlayers(target, forceSeek = true)
+        }
         viewModelScope.launch { repository.replaceEditClips(project.id, clips) }
     }
 
@@ -857,6 +877,22 @@ class MainViewModel(application: Application, private val container: AppContaine
         val located = TimelineEditor.locate(state.editClips, positionMs * 1_000_000L)
         if (located == null) {
             mutableState.value = state.copy(editorPositionMs = positionMs)
+            return
+        }
+        if (isFlatDualCameraProject(state.project)) {
+            val positionInClipMs = (located.originalPositionNanos - located.clip.startNanos) / 1_000_000L
+            if (forceSeek ||
+                player.currentMediaItemIndex != located.clipIndex ||
+                kotlin.math.abs(player.currentPosition - positionInClipMs) > MAX_EDITOR_DRIFT_MS
+            ) {
+                player.seekTo(located.clipIndex, positionInClipMs)
+            }
+            editorCameraPlayer.pause()
+            if (state.isEditorPlaying) player.play() else player.pause()
+            mutableState.value = state.copy(
+                editorPositionMs = positionMs,
+                selectedClipId = located.clip.id,
+            )
             return
         }
         val originalMs = located.originalPositionNanos / 1_000_000L
@@ -889,6 +925,65 @@ class MainViewModel(application: Application, private val container: AppContaine
         )
     }
 
+    private fun configureFlatDualCameraPlaylist(
+        project: ReactionProject,
+        clips: List<EditClip>,
+        positionMs: Long,
+    ) {
+        player.pause()
+        val mediaItems = clips.map { clip ->
+            MediaItem.Builder()
+                .setMediaId(clip.id)
+                .setUri(Uri.fromFile(File(project.localSourcePath)))
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.startNanos / 1_000_000L)
+                        .setEndPositionMs(clip.endNanos / 1_000_000L)
+                        .build(),
+                )
+                .build()
+        }
+        if (mediaItems.isEmpty()) {
+            player.clearMediaItems()
+            return
+        }
+        val located = TimelineEditor.locate(clips, positionMs * 1_000_000L)
+        val startIndex = located?.clipIndex ?: 0
+        val startPositionMs = located?.let {
+            (it.originalPositionNanos - it.clip.startNanos) / 1_000_000L
+        } ?: 0L
+        player.setMediaItems(mediaItems, startIndex, startPositionMs)
+        player.prepare()
+        player.volume = (project.sourceVolume * 0.7f).coerceIn(0f, 1f)
+    }
+
+    private fun tickFlatDualCameraEditor(state: MainUiState) {
+        val clipIndex = player.currentMediaItemIndex
+        val editedPositionNanos = TimelineEditor.editedPositionNanos(
+            clips = state.editClips,
+            clipIndex = clipIndex,
+            positionInClipNanos = player.currentPosition * 1_000_000L,
+        ) ?: return
+        val clip = state.editClips[clipIndex]
+        if (player.playbackState == Player.STATE_ENDED) {
+            mutableState.value = state.copy(
+                editorPositionMs = state.editorDurationMs,
+                selectedClipId = clip.id,
+            )
+            pauseEditorPlayback()
+            return
+        }
+        mutableState.value = state.copy(
+            editorPositionMs = (editedPositionNanos / 1_000_000L).coerceAtMost(state.editorDurationMs),
+            selectedClipId = clip.id,
+        )
+    }
+
+    private fun isFlatDualCameraProject(project: ReactionProject?): Boolean =
+        project != null &&
+            project.cameraVideoPath == null &&
+            project.microphoneAudioPath == project.localSourcePath
+
     private fun pauseEditorPlayback() {
         editorCameraPlayer.pause()
         player.pause()
@@ -903,5 +998,9 @@ class MainViewModel(application: Application, private val container: AppContaine
     }
 
     private fun workName(projectId: String) = "export_$projectId"
+
+    private companion object {
+        const val MAX_EDITOR_DRIFT_MS = 350L
+    }
 
 }

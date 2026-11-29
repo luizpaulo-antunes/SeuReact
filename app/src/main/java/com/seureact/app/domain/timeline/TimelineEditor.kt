@@ -20,6 +20,17 @@ object TimelineEditor {
 
     fun totalDurationNanos(clips: List<EditClip>): Long = clips.sumOf(EditClip::durationNanos)
 
+    fun editedPositionNanos(
+        clips: List<EditClip>,
+        clipIndex: Int,
+        positionInClipNanos: Long,
+    ): Long? {
+        val clip = clips.getOrNull(clipIndex) ?: return null
+        var precedingDuration = 0L
+        repeat(clipIndex) { index -> precedingDuration += clips[index].durationNanos }
+        return precedingDuration + positionInClipNanos.coerceIn(0L, clip.durationNanos)
+    }
+
     fun locate(clips: List<EditClip>, editedPositionNanos: Long): LocatedEditPosition? {
         if (clips.isEmpty()) return null
         val total = totalDurationNanos(clips)

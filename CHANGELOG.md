@@ -4,6 +4,23 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.9 - 2026-11-29
+
+### Corrigido
+
+- A prévia da pós-edição do DualCam agora usa a posição real do ExoPlayer como relógio, sem avançar artificialmente enquanto o decoder está em `BUFFERING`.
+- O editor deixou de disparar `seek` repetidamente durante o play, removendo o ciclo de carregamento e reposicionamento que fazia a imagem travar mesmo com o MP4 final perfeito.
+- Divisões e exclusões do DualCam são reproduzidas como uma playlist nativa de trechos recortados pelo Media3, mantendo o cursor alinhado à timeline editada.
+
+### Desempenho
+
+- A interface observa o player a cada 100 ms em vez de reconstruir o estado a cada 50 ms, reduzindo pela metade o trabalho de composição durante a prévia.
+- O cálculo da posição compactada entre trechos não cria coleções temporárias durante a reprodução.
+
+### Qualidade
+
+- Testes cobrem a conversão da posição interna da playlist para a timeline após cortes e rejeitam índices de trecho inválidos.
+
 ## 0.3.0-rc.8 - 2026-11-29
 
 ### Corrigido
