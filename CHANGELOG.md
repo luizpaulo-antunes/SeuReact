@@ -4,6 +4,24 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.11 - 2026-11-29
+
+### Corrigido
+
+- A geração de legendas deixou de depender do `SpeechRecognizer` do Android, que recusava áudio pré-gravado com `ERROR_NETWORK` no Redmi 15C mesmo com conexão ativa.
+- O áudio decodificado agora é convertido para PCM mono de 16 bits a 16 kHz antes da transcrição, evitando diferença de canais, encoding ou taxa de amostragem entre codecs.
+
+### Melhorado
+
+- O app inclui o motor Vosk e o modelo brasileiro `vosk-model-small-pt-0.3`, executando a transcrição e os timestamps de cada palavra inteiramente no aparelho.
+- A normalização é feita em fluxo, sem carregar a faixa de áudio completa na memória, e combina os canais antes de reduzir a taxa de amostragem.
+- As permissões `INTERNET`, `ACCESS_NETWORK_STATE` e a consulta ao serviço de voz foram removidas do manifesto do app.
+
+### Qualidade
+
+- O modelo oficial é verificado por SHA-256 durante o build e empacotado no APK junto às bibliotecas nativas ARM64 usadas pelo Redmi 15C.
+- Testes cobrem o parser dos resultados Vosk, os timestamps e a conversão de 48 kHz para 16 kHz; a suíte mantém 70 testes sem falhas.
+
 ## 0.3.0-rc.10 - 2026-11-29
 
 ### Corrigido

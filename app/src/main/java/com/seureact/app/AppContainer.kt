@@ -7,14 +7,14 @@ import com.seureact.app.domain.repository.ProjectRepository
 import com.seureact.app.media.export.AndroidReactionExporter
 import com.seureact.app.media.export.ReactionExporter
 import com.seureact.app.media.importer.SourceVideoImporter
-import com.seureact.app.media.caption.AndroidCaptionTranscriber
+import com.seureact.app.media.caption.OfflineCaptionTranscriber
 import androidx.media3.common.util.UnstableApi
 
 class AppContainer(context: Context) {
     private val database = ReactionDatabase.create(context)
     val projectRepository: ProjectRepository = RoomProjectRepository(database.reactionDao())
     val sourceImporter = SourceVideoImporter(context)
-    val captionTranscriber = AndroidCaptionTranscriber(context)
+    val captionTranscriber = OfflineCaptionTranscriber(context)
     @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     val reactionExporter: ReactionExporter = AndroidReactionExporter(context)
 }
