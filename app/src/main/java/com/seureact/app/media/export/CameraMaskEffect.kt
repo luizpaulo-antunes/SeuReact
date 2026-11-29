@@ -11,6 +11,7 @@ import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import com.seureact.app.R
+import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CameraShape
 import java.io.IOException
 
@@ -29,12 +30,8 @@ internal class CameraMaskEffect(private val shape: CameraShape) : GlEffect {
 
     internal fun cropScale(inputWidth: Int, inputHeight: Int): FloatArray {
         val inputAspectRatio = inputWidth.toFloat() / inputHeight
-        val targetAspectRatio = cameraCropAspectRatio(shape)
-        return if (inputAspectRatio > targetAspectRatio) {
-            floatArrayOf(targetAspectRatio / inputAspectRatio, 1f)
-        } else {
-            floatArrayOf(1f, inputAspectRatio / targetAspectRatio)
-        }
+        val scale = CameraOverlayGeometry.centerCropScale(inputAspectRatio, shape)
+        return floatArrayOf(scale.x, scale.y)
     }
 }
 

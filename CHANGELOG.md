@@ -4,6 +4,18 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.4 - 2026-11-29
+
+### Corrigido
+
+- A câmera circular menor do DualCam agora reutiliza a mesma geometria de crop central dos modos React e Reels, preservando as proporções do rosto sem esticar a imagem.
+- A correção acompanha posição, tamanho e troca das câmeras e é aplicada tanto na prévia quanto no MP4 gravado.
+
+### Qualidade
+
+- Geometria de crop compartilhada entre React, Reels e DualCam para evitar divergências futuras.
+- Testes unitários, Android Lint e APK debug validados localmente.
+
 ## 0.3.0-rc.3 - 2026-11-28
 
 ### Corrigido

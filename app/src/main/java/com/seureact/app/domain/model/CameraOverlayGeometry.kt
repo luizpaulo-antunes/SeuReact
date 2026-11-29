@@ -1,6 +1,7 @@
 package com.seureact.app.domain.model
 
 data class NormalizedOverlaySize(val width: Float, val height: Float)
+data class NormalizedCropScale(val x: Float, val y: Float)
 
 object CameraOverlayGeometry {
     fun normalizedSize(
@@ -8,14 +9,29 @@ object CameraOverlayGeometry {
         shape: CameraShape,
         outputAspectRatio: Float,
     ): NormalizedOverlaySize {
-        val physicalAspectRatio = when (shape) {
-            CameraShape.CIRCLE, CameraShape.SQUARE -> 1f
-            CameraShape.ROUNDED_RECTANGLE -> 4f / 3f
-        }
+        val physicalAspectRatio = physicalAspectRatio(shape)
         return NormalizedOverlaySize(
             width = transform.width,
             height = transform.width * outputAspectRatio / physicalAspectRatio,
         )
+    }
+
+    fun physicalAspectRatio(shape: CameraShape): Float = when (shape) {
+        CameraShape.CIRCLE, CameraShape.SQUARE -> 1f
+        CameraShape.ROUNDED_RECTANGLE -> 4f / 3f
+    }
+
+    fun centerCropScale(
+        inputAspectRatio: Float,
+        shape: CameraShape,
+    ): NormalizedCropScale {
+        val safeInputAspectRatio = inputAspectRatio.coerceAtLeast(0.0001f)
+        val targetAspectRatio = physicalAspectRatio(shape)
+        return if (safeInputAspectRatio > targetAspectRatio) {
+            NormalizedCropScale(targetAspectRatio / safeInputAspectRatio, 1f)
+        } else {
+            NormalizedCropScale(1f, safeInputAspectRatio / targetAspectRatio)
+        }
     }
 
     fun constrain(

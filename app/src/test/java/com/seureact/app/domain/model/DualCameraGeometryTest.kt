@@ -13,13 +13,30 @@ class DualCameraGeometryTest {
     }
 
     @Test
-    fun `pip uses uniform scale after source crop`() {
+    fun `pip reuses reels circle dimensions on portrait output`() {
         val transform = DualCameraPipTransform(width = 0.32f)
 
         val composition = DualCameraGeometry.compositionTransform(transform)
 
         assertEquals(0.32f, composition.scaleX, 0.0001f)
-        assertEquals(0.32f, composition.scaleY, 0.0001f)
+        assertEquals(0.18f, composition.scaleY, 0.0001f)
+        assertEquals(composition.scaleX * 720f, composition.scaleY * 1280f, 0.01f)
+    }
+
+    @Test
+    fun `pip correction center crops portrait stream like reels preview`() {
+        val correction = DualCameraGeometry.pipCorrection(
+            DualCameraPipTransform(centerX = 0.78f, centerY = 0.22f, width = 0.32f),
+            outputWidth = 720,
+            outputHeight = 1280,
+        )
+
+        assertEquals(0.78f, correction.textureCenterX, 0.0001f)
+        assertEquals(0.78f, correction.textureCenterY, 0.0001f)
+        assertEquals(0.16f, correction.textureHalfWidth, 0.0001f)
+        assertEquals(0.09f, correction.textureHalfHeight, 0.0001f)
+        assertEquals(1f, correction.cropScaleX, 0.0001f)
+        assertEquals(9f / 16f, correction.cropScaleY, 0.0001f)
     }
 
     @Test

@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.util.Rational
 import android.view.Surface
 import androidx.camera.core.CameraInfo
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CompositionSettings
 import androidx.camera.core.ConcurrentCamera
@@ -21,6 +22,7 @@ import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.media3.effect.Media3Effect
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
@@ -33,6 +35,7 @@ import androidx.camera.view.PreviewView
 import androidx.annotation.MainThread
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.media3.common.util.UnstableApi
 import com.seureact.app.domain.model.DualCameraGeometry
 import com.seureact.app.domain.model.DualCameraPipTransform
 import java.time.LocalDateTime
@@ -43,16 +46,20 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 class DualCameraUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class DualCameraCaptureController(private val context: Context) {
     private var provider: ProcessCameraProvider? = null
     private var concurrentCamera: ConcurrentCamera? = null
     private var preview: Preview? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var media3Effect: Media3Effect? = null
     private var stopRequested = false
     private var releasePending = false
     private var frontIsPip = true
     private var pipTransform = DualCameraPipTransform()
+    private val pipCorrectionEffect = DualCameraPipCorrectionEffect(pipTransform)
+    @Volatile private var effectError: Throwable? = null
 
     val isRecording: Boolean get() = recording != null
 
@@ -98,6 +105,14 @@ class DualCameraCaptureController(private val context: Context) {
             )
             .build()
             .also { it.surfaceProvider = view.surfaceProvider }
+        effectError = null
+        pipCorrectionEffect.updateTransform(initialTransform)
+        val outputEffect = Media3Effect(
+            context,
+            CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE,
+            ContextCompat.getMainExecutor(context),
+        ) { error -> effectError = error }
+        outputEffect.setEffects(listOf(pipCorrectionEffect))
         val viewPort = ViewPort.Builder(
             Rational(
                 DualCameraGeometry.PORTRAIT_OUTPUT_WIDTH,
@@ -108,6 +123,7 @@ class DualCameraCaptureController(private val context: Context) {
         val group = UseCaseGroup.Builder()
             .addUseCase(previewUseCase)
             .addUseCase(capture)
+            .addEffect(outputEffect)
             .setViewPort(viewPort)
             .build()
 
@@ -123,18 +139,21 @@ class DualCameraCaptureController(private val context: Context) {
                 ),
             )
         } catch (error: IllegalArgumentException) {
+            outputEffect.close()
             runCatching { cameraProvider.unbindAll() }
             throw DualCameraUnavailableException(
                 "Este aparelho não conseguiu combinar preview e gravação nas duas câmeras.",
                 error,
             )
         } catch (error: UnsupportedOperationException) {
+            outputEffect.close()
             runCatching { cameraProvider.unbindAll() }
             throw DualCameraUnavailableException(
                 "A composição DualCam não é compatível com a implementação de câmera deste aparelho.",
                 error,
             )
         } catch (error: RuntimeException) {
+            outputEffect.close()
             runCatching { cameraProvider.unbindAll() }
             throw error
         }
@@ -142,6 +161,7 @@ class DualCameraCaptureController(private val context: Context) {
         concurrentCamera = boundCamera
         preview = previewUseCase
         videoCapture = capture
+        media3Effect = outputEffect
         pipTransform = nextPipTransform
         frontIsPip = nextFrontIsPip
         releasePending = false
@@ -152,6 +172,7 @@ class DualCameraCaptureController(private val context: Context) {
     fun updatePip(transform: DualCameraPipTransform): DualCameraPipTransform {
         val constrained = DualCameraGeometry.constrain(transform)
         applyComposition(frontIsPip, constrained)
+        pipCorrectionEffect.updateTransform(constrained)
         pipTransform = constrained
         return constrained
     }
@@ -176,6 +197,9 @@ class DualCameraCaptureController(private val context: Context) {
         }
         check(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             "Permita o acesso ao microfone antes de gravar."
+        }
+        check(effectError == null) {
+            "Não foi possível corrigir o enquadramento circular do DualCam neste aparelho."
         }
         val capture = checkNotNull(videoCapture) { "A câmera DualCam ainda não está pronta." }
         releasePending = false
@@ -243,6 +267,8 @@ class DualCameraCaptureController(private val context: Context) {
         try {
             if (concurrentCamera != null) provider?.unbindAll()
         } finally {
+            media3Effect?.close()
+            media3Effect = null
             concurrentCamera = null
             preview = null
             videoCapture = null

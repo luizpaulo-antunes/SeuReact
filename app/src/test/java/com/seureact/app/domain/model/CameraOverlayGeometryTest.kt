@@ -7,6 +7,14 @@ import org.junit.Test
 
 class CameraOverlayGeometryTest {
     @Test
+    fun `portrait camera center crop uses circular reels proportions`() {
+        val cropScale = CameraOverlayGeometry.centerCropScale(9f / 16f, CameraShape.CIRCLE)
+
+        assertEquals(1f, cropScale.x, 0f)
+        assertEquals(9f / 16f, cropScale.y, 0.0001f)
+    }
+
+    @Test
     fun `circle uses equal physical width and height on portrait output`() {
         val size = CameraOverlayGeometry.normalizedSize(CameraTransform(width = 0.28f), CameraShape.CIRCLE, 9f / 16f)
 
