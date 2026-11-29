@@ -17,8 +17,11 @@ import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CameraTransform
+import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
+import com.seureact.app.domain.model.PointerMarkerAnimation
 import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
@@ -42,7 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppScreen { HOME, STUDIO, DUAL_CAMERA, EXPORT }
+enum class AppScreen { HOME, STUDIO, DUAL_CAMERA, CAPTIONS, EXPORT }
 
 data class MainUiState(
     val screen: AppScreen = AppScreen.HOME,
@@ -62,6 +65,10 @@ data class MainUiState(
     val sourceTransform: SourceTransform = SourceTransform(),
     val pointerStyle: PointerStyle = PointerStyle.FINGER,
     val activePointer: PointerMarker? = null,
+    val activePointerAnimationId: Long = 0L,
+    val captionCues: List<CaptionCue> = emptyList(),
+    val isTranscribing: Boolean = false,
+    val captionError: String? = null,
 )
 
 class MainViewModel(application: Application, private val container: AppContainer) : AndroidViewModel(application) {
@@ -77,6 +84,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     private var interruptionReason: String? = null
     private var finalizationTimeout: Job? = null
     private var pointerClearJob: Job? = null
+    private var captionJob: Job? = null
 
     fun importVideo(uri: Uri) {
         viewModelScope.launch {
@@ -99,6 +107,7 @@ class MainViewModel(application: Application, private val container: AppContaine
         val destination = when (project.status) {
             ProjectStatus.PREPARING -> AppScreen.STUDIO
             ProjectStatus.RECORDING -> AppScreen.STUDIO
+            ProjectStatus.READY_TO_EXPORT -> if (project.captionSettings.enabled) AppScreen.CAPTIONS else AppScreen.EXPORT
             else -> AppScreen.EXPORT
         }
         mutableState.value = mutableState.value.copy(
@@ -108,11 +117,13 @@ class MainViewModel(application: Application, private val container: AppContaine
             message = project.lastError,
         )
         loadInPlayer(project)
+        if (destination == AppScreen.CAPTIONS) loadCaptions(project)
         if (project.status == ProjectStatus.EXPORTING) observeExport(project.id)
     }
 
     fun backHome() {
         if (!mutableState.value.isRecording && !mutableState.value.isFinalizing) {
+            captionJob?.cancel()
             player.pause()
             mutableState.value = MainUiState()
         }
@@ -152,6 +163,19 @@ class MainViewModel(application: Application, private val container: AppContaine
         if (mutableState.value.isRecording && microphoneVolume != null) {
             persist(TimelineEvent.MicrophoneVolumeChanged(clock!!.elapsedNanos(), player.currentPosition, microphoneVolume))
         }
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
+    fun updateCaptionSettings(settings: CaptionSettings) {
+        val project = mutableState.value.project ?: return
+        val updated = project.copy(
+            captionSettings = settings.copy(
+                textScale = settings.textScale.coerceIn(0.75f, 1.4f),
+                verticalPosition = settings.verticalPosition.coerceIn(0.18f, 0.9f),
+            ),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        mutableState.value = mutableState.value.copy(project = updated)
         viewModelScope.launch { repository.updateProject(updated) }
     }
 
@@ -342,11 +366,14 @@ class MainViewModel(application: Application, private val container: AppContaine
     fun placePointer(x: Float, y: Float) {
         if (!mutableState.value.isRecording) return
         val marker = PointerMarker(x.coerceIn(0.1f, 0.9f), y.coerceIn(0.08f, 0.82f), mutableState.value.pointerStyle)
-        mutableState.value = mutableState.value.copy(activePointer = marker)
+        mutableState.value = mutableState.value.copy(
+            activePointer = marker,
+            activePointerAnimationId = mutableState.value.activePointerAnimationId + 1L,
+        )
         persist(TimelineEvent.PointerPlaced(clock!!.elapsedNanos(), player.currentPosition, marker))
         pointerClearJob?.cancel()
         pointerClearJob = viewModelScope.launch {
-            delay(POINTER_DURATION_MS)
+            delay(PointerMarkerAnimation.DURATION_MS)
             if (mutableState.value.isRecording) {
                 persist(TimelineEvent.PointerCleared(clock!!.elapsedNanos(), player.currentPosition))
                 mutableState.value = mutableState.value.copy(activePointer = null)
@@ -428,6 +455,52 @@ class MainViewModel(application: Application, private val container: AppContaine
         enqueueExport(project.id)
     }
 
+    fun regenerateCaptions() {
+        mutableState.value.project?.let { generateCaptions(it) }
+    }
+
+    fun updateCaptionCue(cue: CaptionCue, text: String) {
+        val project = mutableState.value.project ?: return
+        val updatedCue = cue.copy(text = text, words = emptyList())
+        mutableState.value = mutableState.value.copy(
+            captionCues = mutableState.value.captionCues.map { if (it.id == cue.id) updatedCue else it },
+        )
+        viewModelScope.launch { repository.upsertCaptionCue(project.id, updatedCue) }
+    }
+
+    fun deleteCaptionCue(cue: CaptionCue) {
+        mutableState.value = mutableState.value.copy(
+            captionCues = mutableState.value.captionCues.filterNot { it.id == cue.id },
+        )
+        viewModelScope.launch { repository.deleteCaptionCue(cue.id) }
+    }
+
+    fun addCaptionCue() {
+        val project = mutableState.value.project ?: return
+        val start = (mutableState.value.captionCues.maxOfOrNull(CaptionCue::endMs) ?: 0L) + 1L
+        val cue = CaptionCue(startMs = start, endMs = start + 2_500L, text = "Nova legenda")
+        mutableState.value = mutableState.value.copy(captionCues = mutableState.value.captionCues + cue)
+        viewModelScope.launch { repository.upsertCaptionCue(project.id, cue) }
+    }
+
+    fun exportWithCaptions() {
+        val project = mutableState.value.project ?: return
+        enqueueExport(project.id)
+    }
+
+    fun exportWithoutCaptions() {
+        val project = mutableState.value.project ?: return
+        val updated = project.copy(
+            captionSettings = project.captionSettings.copy(enabled = false),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        mutableState.value = mutableState.value.copy(project = updated)
+        viewModelScope.launch {
+            repository.updateProject(updated)
+            enqueueExport(updated.id)
+        }
+    }
+
     fun cancelExport() {
         val project = mutableState.value.project ?: return
         WorkManager.getInstance(getApplication()).cancelUniqueWork(workName(project.id))
@@ -481,10 +554,58 @@ class MainViewModel(application: Application, private val container: AppContaine
                 isDiscarding = false,
                 isPlaying = false,
                 activePointer = null,
-                screen = if (decision.shouldExport) AppScreen.EXPORT else AppScreen.STUDIO,
+                screen = if (decision.shouldExport && updated?.captionSettings?.enabled == true) {
+                    AppScreen.CAPTIONS
+                } else if (decision.shouldExport) {
+                    AppScreen.EXPORT
+                } else {
+                    AppScreen.STUDIO
+                },
                 message = decision.error,
             )
-            if (decision.shouldExport) enqueueExport(projectId)
+            if (decision.shouldExport && updated?.captionSettings?.enabled == true) {
+                generateCaptions(updated)
+            } else if (decision.shouldExport) {
+                enqueueExport(projectId)
+            }
+        }
+    }
+
+    private fun loadCaptions(project: ReactionProject) {
+        captionJob?.cancel()
+        captionJob = viewModelScope.launch {
+            val cues = repository.getCaptionCues(project.id)
+            mutableState.value = mutableState.value.copy(captionCues = cues)
+            if (cues.isEmpty()) generateCaptions(project)
+        }
+    }
+
+    private fun generateCaptions(project: ReactionProject) {
+        captionJob?.cancel()
+        captionJob = viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(
+                screen = AppScreen.CAPTIONS,
+                isTranscribing = true,
+                captionError = null,
+            )
+            val result = runCatching {
+                val recording = project.microphoneAudioPath?.let(::File)
+                    ?: error("A gravação do microfone não foi encontrada.")
+                container.captionTranscriber.transcribe(recording)
+            }
+            result.onSuccess { cues ->
+                repository.replaceCaptionCues(project.id, cues)
+                mutableState.value = mutableState.value.copy(
+                    captionCues = cues,
+                    isTranscribing = false,
+                    captionError = if (cues.isEmpty()) "Nenhuma fala foi encontrada. Você pode adicionar legendas manualmente." else null,
+                )
+            }.onFailure { error ->
+                mutableState.value = mutableState.value.copy(
+                    isTranscribing = false,
+                    captionError = error.message ?: "Não foi possível gerar as legendas.",
+                )
+            }
         }
     }
 
@@ -536,13 +657,11 @@ class MainViewModel(application: Application, private val container: AppContaine
     }
 
     override fun onCleared() {
+        captionJob?.cancel()
         player.release()
         recordingController?.release()
     }
 
     private fun workName(projectId: String) = "export_$projectId"
 
-    private companion object {
-        const val POINTER_DURATION_MS = 1_200L
-    }
 }

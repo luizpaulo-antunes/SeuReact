@@ -25,6 +25,7 @@ data class RenderSegment(
     val microphoneVolume: Float,
     val sourceTransform: SourceTransform,
     val pointerMarker: PointerMarker?,
+    val pointerMarkerStartedNanos: Long?,
 ) {
     val durationNanos: Long get() = finalEndNanos - finalStartNanos
 }
@@ -68,6 +69,7 @@ class TimelineCompiler {
                     microphoneVolume = state.microphoneVolume,
                     sourceTransform = state.sourceTransform,
                     pointerMarker = state.pointerMarker,
+                    pointerMarkerStartedNanos = state.pointerMarkerStartedNanos,
                 )
                 state = state.copy(sourcePositionMs = sourceEndMs)
             }
@@ -90,6 +92,7 @@ class TimelineCompiler {
         val facing: CameraFacing,
         val sourceTransform: SourceTransform,
         val pointerMarker: PointerMarker?,
+        val pointerMarkerStartedNanos: Long?,
     ) {
         fun apply(event: TimelineEvent): State = when (event) {
             is TimelineEvent.SessionStarted -> from(event)
@@ -107,8 +110,16 @@ class TimelineCompiler {
                 transform = transform.copy(mirrored = event.facing == CameraFacing.FRONT),
             )
             is TimelineEvent.SourceTransformChanged -> copy(sourcePositionMs = event.sourcePositionMs, sourceTransform = event.transform)
-            is TimelineEvent.PointerPlaced -> copy(sourcePositionMs = event.sourcePositionMs, pointerMarker = event.marker)
-            is TimelineEvent.PointerCleared -> copy(sourcePositionMs = event.sourcePositionMs, pointerMarker = null)
+            is TimelineEvent.PointerPlaced -> copy(
+                sourcePositionMs = event.sourcePositionMs,
+                pointerMarker = event.marker,
+                pointerMarkerStartedNanos = event.finalTimeNanos,
+            )
+            is TimelineEvent.PointerCleared -> copy(
+                sourcePositionMs = event.sourcePositionMs,
+                pointerMarker = null,
+                pointerMarkerStartedNanos = null,
+            )
             is TimelineEvent.SessionFinished -> copy(sourcePositionMs = event.sourcePositionMs)
         }
 
@@ -124,6 +135,7 @@ class TimelineCompiler {
                 facing = event.cameraFacing,
                 sourceTransform = event.sourceTransform,
                 pointerMarker = null,
+                pointerMarkerStartedNanos = null,
             )
         }
     }

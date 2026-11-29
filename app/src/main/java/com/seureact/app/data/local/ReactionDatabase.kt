@@ -7,7 +7,11 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ProjectEntity::class, TimelineEventEntity::class], version = 2, exportSchema = false)
+@Database(
+    entities = [ProjectEntity::class, TimelineEventEntity::class, CaptionCueEntity::class],
+    version = 3,
+    exportSchema = false,
+)
 abstract class ReactionDatabase : RoomDatabase() {
     abstract fun reactionDao(): ReactionDao
 
@@ -16,11 +20,40 @@ abstract class ReactionDatabase : RoomDatabase() {
             context.applicationContext,
             ReactionDatabase::class.java,
             "reactions.db",
-        ).addMigrations(MIGRATION_1_2).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE timeline_events ADD COLUMN stringValue TEXT")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionsEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionStyle TEXT NOT NULL DEFAULT 'CLEAN'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionTextColor INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionAccentColor INTEGER NOT NULL DEFAULT -10929")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionBackgroundColor INTEGER NOT NULL DEFAULT -1291845632")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionTextScale REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN captionVerticalPosition REAL NOT NULL DEFAULT 0.82")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS caption_cues (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        projectId TEXT NOT NULL,
+                        startMs INTEGER NOT NULL,
+                        endMs INTEGER NOT NULL,
+                        text TEXT NOT NULL,
+                        encodedWords TEXT NOT NULL,
+                        FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_caption_cues_projectId ON caption_cues(projectId)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_caption_cues_projectId_startMs ON caption_cues(projectId, startMs)",
+                )
             }
         }
     }

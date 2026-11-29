@@ -1,10 +1,15 @@
 package com.seureact.app.data
 
 import com.seureact.app.data.local.ProjectEntity
+import com.seureact.app.data.local.CaptionCueEntity
 import com.seureact.app.data.local.TimelineEventEntity
 import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraTransform
+import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.CaptionSettings
+import com.seureact.app.domain.model.CaptionStyle
+import com.seureact.app.domain.model.CaptionWord
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.PointerMarker
@@ -14,14 +19,46 @@ import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceMetadata
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.model.TimelineEvent
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 fun ReactionProject.toEntity() = ProjectEntity(
-    id, sourceUri, localSourcePath, metadata.displayName, metadata.durationMs, metadata.width,
-    metadata.height, metadata.hasAudio, metadata.mimeType, status.name, outputAspect.name,
-    outputResolution.name, cameraFacing.name, cameraShape.name, cameraTransform.centerX,
-    cameraTransform.centerY, cameraTransform.width, cameraTransform.height, cameraTransform.mirrored,
-    sourceVolume, microphoneVolume, cameraVideoPath, microphoneAudioPath, outputUri,
-    createdAtEpochMs, updatedAtEpochMs, exportProgress, lastError,
+    id = id,
+    sourceUri = sourceUri,
+    localSourcePath = localSourcePath,
+    sourceName = metadata.displayName,
+    sourceDurationMs = metadata.durationMs,
+    sourceWidth = metadata.width,
+    sourceHeight = metadata.height,
+    sourceHasAudio = metadata.hasAudio,
+    sourceMimeType = metadata.mimeType,
+    status = status.name,
+    outputAspect = outputAspect.name,
+    outputResolution = outputResolution.name,
+    cameraFacing = cameraFacing.name,
+    cameraShape = cameraShape.name,
+    cameraCenterX = cameraTransform.centerX,
+    cameraCenterY = cameraTransform.centerY,
+    cameraWidth = cameraTransform.width,
+    cameraHeight = cameraTransform.height,
+    cameraMirrored = cameraTransform.mirrored,
+    sourceVolume = sourceVolume,
+    microphoneVolume = microphoneVolume,
+    cameraVideoPath = cameraVideoPath,
+    microphoneAudioPath = microphoneAudioPath,
+    outputUri = outputUri,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
+    exportProgress = exportProgress,
+    lastError = lastError,
+    captionsEnabled = captionSettings.enabled,
+    captionStyle = captionSettings.style.name,
+    captionTextColor = captionSettings.textColorArgb,
+    captionAccentColor = captionSettings.accentColorArgb,
+    captionBackgroundColor = captionSettings.backgroundColorArgb,
+    captionTextScale = captionSettings.textScale,
+    captionVerticalPosition = captionSettings.verticalPosition,
 )
 
 fun ProjectEntity.toDomain() = ReactionProject(
@@ -37,6 +74,15 @@ fun ProjectEntity.toDomain() = ReactionProject(
     cameraTransform = CameraTransform(cameraCenterX, cameraCenterY, cameraWidth, cameraHeight, cameraMirrored),
     sourceVolume = sourceVolume,
     microphoneVolume = microphoneVolume,
+    captionSettings = CaptionSettings(
+        enabled = captionsEnabled,
+        style = CaptionStyle.valueOf(captionStyle),
+        textColorArgb = captionTextColor,
+        accentColorArgb = captionAccentColor,
+        backgroundColorArgb = captionBackgroundColor,
+        textScale = captionTextScale,
+        verticalPosition = captionVerticalPosition,
+    ),
     cameraVideoPath = cameraVideoPath,
     microphoneAudioPath = microphoneAudioPath,
     outputUri = outputUri,
@@ -44,6 +90,34 @@ fun ProjectEntity.toDomain() = ReactionProject(
     updatedAtEpochMs = updatedAtEpochMs,
     exportProgress = exportProgress,
     lastError = lastError,
+)
+
+fun CaptionCue.toEntity(projectId: String) = CaptionCueEntity(
+    id = id,
+    projectId = projectId,
+    startMs = startMs,
+    endMs = endMs,
+    text = text,
+    encodedWords = words.joinToString("|") { word ->
+        "${word.startMs}:${word.endMs}:${URLEncoder.encode(word.text, StandardCharsets.UTF_8.name())}"
+    },
+)
+
+fun CaptionCueEntity.toDomain() = CaptionCue(
+    id = id,
+    startMs = startMs,
+    endMs = endMs,
+    text = text,
+    words = encodedWords.split('|').mapNotNull { encoded ->
+        if (encoded.isBlank()) return@mapNotNull null
+        val parts = encoded.split(':', limit = 3)
+        if (parts.size != 3) return@mapNotNull null
+        CaptionWord(
+            text = URLDecoder.decode(parts[2], StandardCharsets.UTF_8.name()),
+            startMs = parts[0].toLongOrNull() ?: return@mapNotNull null,
+            endMs = parts[1].toLongOrNull() ?: return@mapNotNull null,
+        )
+    },
 )
 
 fun TimelineEvent.toEntity(projectId: String): TimelineEventEntity = when (this) {

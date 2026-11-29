@@ -26,6 +26,7 @@ import androidx.media3.transformer.ExportResult as Media3ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.timeline.RenderSegment
 import com.seureact.app.domain.timeline.SourceRenderMode
 import com.seureact.app.media.SourceVideoGeometry
@@ -43,6 +44,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
     override suspend fun export(
         project: ReactionProject,
         segments: List<RenderSegment>,
+        captions: List<CaptionCue>,
         onProgress: suspend (Int) -> Unit,
     ): ExportResult {
         require(segments.isNotEmpty()) { "A reação não possui conteúdo" }
@@ -54,7 +56,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         val exportDirectory = File(context.cacheDir, "exports").apply { mkdirs() }
         val temporaryOutput = File(exportDirectory, "${project.id}.mp4")
         if (temporaryOutput.exists()) temporaryOutput.delete()
-        val composition = withContext(Dispatchers.IO) { buildComposition(project, segments, cameraFile) }
+        val composition = withContext(Dispatchers.IO) { buildComposition(project, segments, captions, cameraFile) }
         awaitExport(composition, temporaryOutput, onProgress)
         val outputUri = withContext(Dispatchers.IO) { copyToGallery(project, temporaryOutput) }
         return ExportResult(outputUri, segments.last().finalEndNanos / 1_000_000L)
@@ -63,6 +65,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
     private fun buildComposition(
         project: ReactionProject,
         segments: List<RenderSegment>,
+        captions: List<CaptionCue>,
         cameraFile: File,
     ): Composition {
         val stillDirectory = File(context.cacheDir, "stills/${project.id}").apply { mkdirs() }
@@ -115,10 +118,19 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
             ReactionVideoLayer.CAMERA to cameraSequence,
             ReactionVideoLayer.SOURCE to sourceSequence,
         )
+        val compositionEffects = if (project.captionSettings.enabled && captions.isNotEmpty()) {
+            Effects(
+                emptyList(),
+                listOf(OverlayEffect(listOf(CaptionCanvasOverlay(captions, project.captionSettings)))),
+            )
+        } else {
+            Effects.EMPTY
+        }
         return Composition.Builder(ReactionVideoLayerOrder.compositionOrder.map(sequences::getValue))
             .setVideoCompositorSettings(
                 ReactionVideoCompositorSettings(project, segments, sourceDisplaySize, cameraDisplaySize),
             )
+            .setEffects(compositionEffects)
             .build()
     }
 
@@ -188,7 +200,10 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
 
     private fun sourceVideoEffects(segment: RenderSegment): List<Effect> = buildList {
         segment.pointerMarker?.let { marker ->
-            add(OverlayEffect(listOf(PointerCanvasOverlay(context, marker))))
+            val initialElapsedUs = segment.pointerMarkerStartedNanos
+                ?.let { (segment.finalStartNanos - it).coerceAtLeast(0L) / 1_000L }
+                ?: 0L
+            add(OverlayEffect(listOf(PointerCanvasOverlay(context, marker, initialElapsedUs))))
         }
     }
 

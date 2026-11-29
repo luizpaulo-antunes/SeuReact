@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seureact.app.data.local.ReactionDatabase
 import com.seureact.app.domain.model.ProjectStatus
+import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.CaptionSettings
+import com.seureact.app.domain.model.CaptionStyle
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceMetadata
 import kotlinx.coroutines.test.runTest
@@ -51,6 +54,20 @@ class ProjectRecoveryTest {
         val recovered = repository.getProject(project.id)!!
         assertEquals("/private/camera.mp4", recovered.cameraVideoPath)
         assertEquals("/private/camera.mp4", recovered.microphoneAudioPath)
+    }
+
+    @Test
+    fun captionSettingsAndCuesSurviveRepositoryReload() = runTest {
+        val project = project(ProjectStatus.READY_TO_EXPORT).copy(
+            captionSettings = CaptionSettings(enabled = true, style = CaptionStyle.KARAOKE),
+        )
+        val cue = CaptionCue(startMs = 200L, endMs = 1_200L, text = "Legenda de teste")
+
+        repository.createProject(project)
+        repository.replaceCaptionCues(project.id, listOf(cue))
+
+        assertEquals(CaptionStyle.KARAOKE, repository.getProject(project.id)?.captionSettings?.style)
+        assertEquals(listOf(cue), repository.getCaptionCues(project.id))
     }
 
     private fun project(status: ProjectStatus) = ReactionProject(

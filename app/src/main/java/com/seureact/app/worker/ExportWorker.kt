@@ -32,7 +32,8 @@ class ExportWorker(context: Context, parameters: WorkerParameters) : CoroutineWo
             setForeground(foregroundInfo(0))
             container.projectRepository.updateStatus(projectId, ProjectStatus.EXPORTING)
             val segments = TimelineCompiler().compile(container.projectRepository.getEvents(projectId))
-            val result = container.reactionExporter.export(project, segments) { progress ->
+            val captions = container.projectRepository.getCaptionCues(projectId)
+            val result = container.reactionExporter.export(project, segments, captions) { progress ->
                 setProgress(Data.Builder().putInt(KEY_PROGRESS, progress).build())
                 setForeground(foregroundInfo(progress))
                 container.projectRepository.updateProject(

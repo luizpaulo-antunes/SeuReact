@@ -37,6 +37,21 @@ interface ReactionDao {
     @Query("SELECT * FROM timeline_events WHERE projectId = :projectId ORDER BY finalTimeNanos, id")
     suspend fun getEvents(projectId: String): List<TimelineEventEntity>
 
+    @Query("SELECT * FROM caption_cues WHERE projectId = :projectId ORDER BY startMs, id")
+    suspend fun getCaptionCues(projectId: String): List<CaptionCueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCaptionCue(cue: CaptionCueEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCaptionCues(cues: List<CaptionCueEntity>)
+
+    @Query("DELETE FROM caption_cues WHERE projectId = :projectId")
+    suspend fun deleteCaptionCues(projectId: String)
+
+    @Query("DELETE FROM caption_cues WHERE id = :id")
+    suspend fun deleteCaptionCue(id: String)
+
     @Transaction
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteProject(id: String)

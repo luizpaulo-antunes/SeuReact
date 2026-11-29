@@ -13,6 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -40,6 +44,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -56,6 +61,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FastForward
@@ -89,9 +95,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -112,6 +120,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
@@ -141,9 +151,14 @@ import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CameraTransform
+import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.CaptionSettings
+import com.seureact.app.domain.model.CaptionStyle
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.PointerMarker
+import com.seureact.app.domain.model.PointerMarkerAnimation
+import com.seureact.app.domain.model.PointerMarkerAnimationFrame
 import com.seureact.app.domain.model.PointerMarkerLayout
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
@@ -152,7 +167,11 @@ import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.media.capture.CameraCaptureController
 import com.seureact.app.media.PointerMarkerVisuals
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -186,6 +205,7 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
         )
         AppScreen.STUDIO -> StudioScreen(state, viewModel, requestCapturePermissions)
         AppScreen.DUAL_CAMERA -> DualCameraScreen(viewModel::backHome, requestCapturePermissions)
+        AppScreen.CAPTIONS -> CaptionEditorScreen(state, viewModel)
         AppScreen.EXPORT -> ExportScreen(state, viewModel)
     }
     state.message?.takeIf { state.screen != AppScreen.EXPORT }?.let { message ->
@@ -827,6 +847,7 @@ private fun ReactionCanvas(
                 SourceInteractionLayer(
                     transform = state.sourceTransform,
                     marker = state.activePointer,
+                    markerAnimationId = state.activePointerAnimationId,
                     onTransform = viewModel::changeSourceTransform,
                     onTap = viewModel::placePointer,
                 )
@@ -941,6 +962,7 @@ private fun FinalizingControls(state: MainUiState, modifier: Modifier = Modifier
 private fun SourceInteractionLayer(
     transform: SourceTransform,
     marker: PointerMarker?,
+    markerAnimationId: Long,
     onTransform: (SourceTransform) -> Unit,
     onTap: (Float, Float) -> Unit,
 ) {
@@ -978,35 +1000,62 @@ private fun SourceInteractionLayer(
             val screenMarker = it.copy(x = screenX, y = screenY)
             val markerSizePx = with(density) { 72.dp.toPx() }
             val placement = PointerMarkerLayout.place(screenMarker, width.toFloat(), height.toFloat(), markerSizePx)
-            Box(
-                Modifier.offset {
-                    IntOffset(
-                        (screenX * width).roundToInt() - 6.dp.roundToPx(),
-                        (screenY * height).roundToInt() - 6.dp.roundToPx(),
-                    )
-                }.size(12.dp).background(androidx.compose.ui.graphics.Color(0x552563EB), CircleShape),
-            )
-            PointerMarkerIcon(
+            PointerMarkerEffect(
                 marker = screenMarker,
                 placement = placement,
-                modifier = Modifier.offset {
-                    IntOffset(
-                        placement.left.roundToInt(),
-                        placement.top.roundToInt(),
-                    )
-                },
+                animationId = markerAnimationId,
             )
         }
     }
 }
 
 @Composable
+private fun PointerMarkerEffect(
+    marker: PointerMarker,
+    placement: com.seureact.app.domain.model.PointerDrawablePlacement,
+    animationId: Long,
+) {
+    val progress = remember(animationId) { Animatable(0f) }
+    val sizePx = placement.right - placement.left
+    val target = Offset(
+        x = placement.left + sizePx * placement.pivotFractionX,
+        y = placement.top + sizePx * placement.pivotFractionY,
+    )
+    LaunchedEffect(animationId) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(PointerMarkerAnimation.DURATION_MS.toInt(), easing = LinearEasing),
+        )
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val frame = PointerMarkerAnimation.frame(
+            marker.style,
+            (progress.value * PointerMarkerAnimation.DURATION_MS).roundToLong(),
+        )
+        drawPointerEmphasis(target, sizePx, frame)
+    }
+    PointerMarkerIcon(
+        marker = marker,
+        placement = placement,
+        progress = { progress.value },
+        modifier = Modifier.offset {
+            IntOffset(
+                placement.left.roundToInt(),
+                placement.top.roundToInt(),
+            )
+        },
+    )
+}
+
+@Composable
 private fun PointerMarkerIcon(
     marker: PointerMarker,
     placement: com.seureact.app.domain.model.PointerDrawablePlacement,
+    progress: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val sizePx = placement.right - placement.left
     Image(
         painter = painterResource(PointerMarkerVisuals.drawable(marker.style)),
         contentDescription = pointerStyleLabel(marker.style),
@@ -1016,12 +1065,74 @@ private fun PointerMarkerIcon(
                 with(density) { (placement.bottom - placement.top).toDp() },
             )
             .graphicsLayer {
-                scaleX = placement.scaleX
-                scaleY = placement.scaleY
+                val frame = PointerMarkerAnimation.frame(
+                    marker.style,
+                    (progress() * PointerMarkerAnimation.DURATION_MS).roundToLong(),
+                )
+                alpha = frame.iconAlpha
+                translationX = sizePx * frame.iconOffsetXFactor * placement.scaleX
+                translationY = sizePx * frame.iconOffsetYFactor * placement.scaleY
+                scaleX = placement.scaleX * frame.iconScale
+                scaleY = placement.scaleY * frame.iconScale
+                rotationZ = frame.iconRotationDegrees * placement.scaleX * placement.scaleY
                 transformOrigin = TransformOrigin(placement.pivotFractionX, placement.pivotFractionY)
             },
     )
 }
+
+private fun DrawScope.drawPointerEmphasis(
+    target: Offset,
+    markerSize: Float,
+    frame: PointerMarkerAnimationFrame,
+) {
+    drawEmphasisRing(target, markerSize, frame.primaryRingRadiusFactor, frame.primaryRingAlpha)
+    drawEmphasisRing(target, markerSize, frame.secondaryRingRadiusFactor, frame.secondaryRingAlpha)
+    if (frame.burstAlpha > 0f) {
+        val innerRadius = markerSize * (frame.burstRadiusFactor + 0.03f)
+        val outerRadius = innerRadius + markerSize * 0.11f
+        repeat(8) { index ->
+            val angle = index * PI.toFloat() / 4f
+            val start = target + Offset(cos(angle) * innerRadius, sin(angle) * innerRadius)
+            val end = target + Offset(cos(angle) * outerRadius, sin(angle) * outerRadius)
+            drawLine(
+                color = Color.White.copy(alpha = frame.burstAlpha * 0.9f),
+                start = start,
+                end = end,
+                strokeWidth = markerSize * 0.065f,
+            )
+            drawLine(
+                color = MarkerBlue.copy(alpha = frame.burstAlpha),
+                start = start,
+                end = end,
+                strokeWidth = markerSize * 0.032f,
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawEmphasisRing(
+    target: Offset,
+    markerSize: Float,
+    radiusFactor: Float,
+    alpha: Float,
+) {
+    if (alpha <= 0f) return
+    val radius = markerSize * radiusFactor
+    drawCircle(
+        color = Color.White.copy(alpha = alpha * 0.85f),
+        radius = radius,
+        center = target,
+        style = Stroke(markerSize * 0.07f),
+    )
+    drawCircle(
+        color = MarkerBlue.copy(alpha = alpha),
+        radius = radius,
+        center = target,
+        style = Stroke(markerSize * 0.035f),
+    )
+}
+
+private val MarkerBlue = Color(0xFF2563EB)
 
 @Composable
 private fun CameraOverlay(
@@ -1155,6 +1266,60 @@ private fun PreparationControls(
         }
         item { ChoiceRow("Proporção", OutputAspect.entries, project.outputAspect, { aspectLabel(it) }) { viewModel.updateSetup(aspect = it) } }
         item { ChoiceRow("Qualidade", OutputResolution.entries, project.outputResolution, { if (it == OutputResolution.HD_720) "720p" else "1080p" }) { viewModel.updateSetup(resolution = it) } }
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.ClosedCaption, null, Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Legendas automáticas", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Gerar, revisar e gravar no MP4",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = project.captionSettings.enabled,
+                        onCheckedChange = {
+                            viewModel.updateCaptionSettings(project.captionSettings.copy(enabled = it))
+                        },
+                    )
+                }
+            }
+        }
+        if (project.captionSettings.enabled) {
+            item {
+                ChoiceRow(
+                    "Estilo da legenda",
+                    CaptionStyle.entries,
+                    project.captionSettings.style,
+                    ::captionStyleLabel,
+                ) { style -> viewModel.updateCaptionSettings(project.captionSettings.copy(style = style)) }
+            }
+            item {
+                ChoiceRow(
+                    "Cor principal",
+                    CaptionColorOption.entries,
+                    CaptionColorOption.closest(project.captionSettings.textColorArgb),
+                    CaptionColorOption::label,
+                ) { color -> viewModel.updateCaptionSettings(project.captionSettings.copy(textColorArgb = color.argb)) }
+            }
+            item {
+                ChoiceRow(
+                    "Cor de destaque",
+                    CaptionColorOption.entries,
+                    CaptionColorOption.closest(project.captionSettings.accentColorArgb),
+                    CaptionColorOption::label,
+                ) { color -> viewModel.updateCaptionSettings(project.captionSettings.copy(accentColorArgb = color.argb)) }
+            }
+        }
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1348,6 +1513,251 @@ private fun cameraShapeLabel(shape: CameraShape) = when (shape) {
     CameraShape.CIRCLE -> "Círculo"
     CameraShape.SQUARE -> "Quadrado"
     CameraShape.ROUNDED_RECTANGLE -> "Arredondado"
+}
+
+private fun captionStyleLabel(style: CaptionStyle) = when (style) {
+    CaptionStyle.CLEAN -> "Clean"
+    CaptionStyle.BOXED -> "Caixa"
+    CaptionStyle.KARAOKE -> "Karaokê"
+    CaptionStyle.IMPACT -> "Impacto"
+    CaptionStyle.MINIMAL -> "Minimal"
+}
+
+private enum class CaptionColorOption(val label: String, val argb: Int) {
+    BLACK("Preto", 0xFF111111.toInt()),
+    WHITE("Branco", 0xFFFFFFFF.toInt()),
+    YELLOW("Amarelo", 0xFFFFD54F.toInt()),
+    GREEN("Verde", 0xFF4ADE80.toInt()),
+    BLUE("Azul", 0xFF60A5FA.toInt()),
+    PINK("Rosa", 0xFFF472B6.toInt());
+
+    companion object {
+        fun closest(argb: Int) = entries.minBy { colorDistance(it.argb, argb) }
+
+        private fun colorDistance(first: Int, second: Int): Long {
+            val red = android.graphics.Color.red(first) - android.graphics.Color.red(second)
+            val green = android.graphics.Color.green(first) - android.graphics.Color.green(second)
+            val blue = android.graphics.Color.blue(first) - android.graphics.Color.blue(second)
+            return (red * red + green * green + blue * blue).toLong()
+        }
+    }
+}
+
+@Composable
+private fun CaptionEditorScreen(state: MainUiState, viewModel: MainViewModel) {
+    val project = state.project ?: return
+    Scaffold(
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = viewModel::backHome) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Revisar legendas", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (state.isTranscribing) "Transcrevendo sua fala…" else "${state.captionCues.size} trechos encontrados",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.Default.ClosedCaption, null, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::exportWithoutCaptions,
+                        enabled = !state.isTranscribing,
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                    ) { Text("Sem legenda") }
+                    Button(
+                        onClick = viewModel::exportWithCaptions,
+                        enabled = !state.isTranscribing && state.captionCues.any { it.text.isNotBlank() },
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                    ) {
+                        Icon(Icons.Default.Movie, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Exportar")
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { CaptionStylePreview(project.captionSettings, state.captionCues.firstOrNull()) }
+            item {
+                ChoiceRow(
+                    "Modelo",
+                    CaptionStyle.entries,
+                    project.captionSettings.style,
+                    ::captionStyleLabel,
+                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(style = it)) }
+            }
+            item {
+                ChoiceRow(
+                    "Cor do texto",
+                    CaptionColorOption.entries,
+                    CaptionColorOption.closest(project.captionSettings.textColorArgb),
+                    CaptionColorOption::label,
+                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(textColorArgb = it.argb)) }
+            }
+            item {
+                ChoiceRow(
+                    "Destaque",
+                    CaptionColorOption.entries,
+                    CaptionColorOption.closest(project.captionSettings.accentColorArgb),
+                    CaptionColorOption::label,
+                ) { viewModel.updateCaptionSettings(project.captionSettings.copy(accentColorArgb = it.argb)) }
+            }
+            if (project.captionSettings.style == CaptionStyle.BOXED) {
+                item {
+                    ChoiceRow(
+                        "Cor do fundo",
+                        CaptionColorOption.entries,
+                        CaptionColorOption.closest(project.captionSettings.backgroundColorArgb),
+                        CaptionColorOption::label,
+                    ) {
+                        val translucent = (it.argb and 0x00FFFFFF) or 0xB3000000.toInt()
+                        viewModel.updateCaptionSettings(project.captionSettings.copy(backgroundColorArgb = translucent))
+                    }
+                }
+            }
+            item {
+                Column(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text("Tamanho ${String.format(java.util.Locale.getDefault(), "%.0f%%", project.captionSettings.textScale * 100)}")
+                    Slider(
+                        value = project.captionSettings.textScale,
+                        onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(textScale = it)) },
+                        valueRange = 0.75f..1.4f,
+                    )
+                    Text("Posição vertical")
+                    Slider(
+                        value = project.captionSettings.verticalPosition,
+                        onValueChange = { viewModel.updateCaptionSettings(project.captionSettings.copy(verticalPosition = it)) },
+                        valueRange = 0.22f..0.88f,
+                    )
+                }
+            }
+            if (state.isTranscribing) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Criando legendas", style = MaterialTheme.typography.titleSmall)
+                                Text("O tempo depende da duração da gravação.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+            state.captionError?.let { error ->
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text(error, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = viewModel::regenerateCaptions) { Text("Tentar novamente") }
+                        }
+                    }
+                }
+            }
+            if (!state.isTranscribing) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = viewModel::regenerateCaptions, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gerar novamente")
+                        }
+                        OutlinedButton(onClick = viewModel::addCaptionCue, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Adicionar")
+                        }
+                    }
+                }
+            }
+            lazyItems(state.captionCues, key = CaptionCue::id) { cue ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = cue.text,
+                            onValueChange = { viewModel.updateCaptionCue(cue, it) },
+                            label = { Text("${formatTime(cue.startMs)} – ${formatTime(cue.endMs)}") },
+                            minLines = 2,
+                            maxLines = 3,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { viewModel.deleteCaptionCue(cue) }) {
+                            Icon(Icons.Default.DeleteOutline, "Excluir legenda")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptionStylePreview(settings: CaptionSettings, cue: CaptionCue?) {
+    val text = cue?.text?.takeIf(String::isNotBlank) ?: "Sua legenda aparece assim"
+    val textColor = Color(settings.textColorArgb)
+    val accentColor = Color(settings.accentColorArgb)
+    val previewAlignment = when {
+        settings.verticalPosition < 0.42f -> Alignment.TopCenter
+        settings.verticalPosition < 0.68f -> Alignment.Center
+        else -> Alignment.BottomCenter
+    }
+    Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFF171717)) {
+        Box(Modifier.fillMaxWidth().height(150.dp).padding(18.dp), contentAlignment = previewAlignment) {
+            Text(
+                text = if (settings.style == CaptionStyle.IMPACT) text.uppercase() else text,
+                color = if (settings.style == CaptionStyle.IMPACT) Color.Black else if (settings.style == CaptionStyle.KARAOKE) accentColor else textColor,
+                fontWeight = if (settings.style == CaptionStyle.MINIMAL) FontWeight.Medium else FontWeight.ExtraBold,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = MaterialTheme.typography.titleLarge.fontSize * settings.textScale,
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = when (settings.style) {
+                    CaptionStyle.BOXED -> Modifier.background(Color(settings.backgroundColorArgb), RoundedCornerShape(8.dp)).padding(8.dp)
+                    CaptionStyle.IMPACT -> Modifier.background(accentColor, RoundedCornerShape(7.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
+                    else -> Modifier
+                },
+                maxLines = 2,
+            )
+        }
+    }
 }
 
 @Composable

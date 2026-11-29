@@ -1,6 +1,7 @@
 package com.seureact.app.data.local
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -35,6 +36,32 @@ data class ProjectEntity(
     val updatedAtEpochMs: Long,
     val exportProgress: Int,
     val lastError: String?,
+    @ColumnInfo(defaultValue = "0") val captionsEnabled: Boolean,
+    @ColumnInfo(defaultValue = "'CLEAN'") val captionStyle: String,
+    @ColumnInfo(defaultValue = "-1") val captionTextColor: Int,
+    @ColumnInfo(defaultValue = "-10929") val captionAccentColor: Int,
+    @ColumnInfo(defaultValue = "-1291845632") val captionBackgroundColor: Int,
+    @ColumnInfo(defaultValue = "1.0") val captionTextScale: Float,
+    @ColumnInfo(defaultValue = "0.82") val captionVerticalPosition: Float,
+)
+
+@Entity(
+    tableName = "caption_cues",
+    foreignKeys = [ForeignKey(
+        entity = ProjectEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["projectId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("projectId"), Index(value = ["projectId", "startMs"])],
+)
+data class CaptionCueEntity(
+    @PrimaryKey val id: String,
+    val projectId: String,
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val encodedWords: String,
 )
 
 @Entity(

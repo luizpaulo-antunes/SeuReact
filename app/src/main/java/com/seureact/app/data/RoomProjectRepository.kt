@@ -2,6 +2,7 @@ package com.seureact.app.data
 
 import com.seureact.app.data.local.ReactionDao
 import com.seureact.app.domain.model.ProjectStatus
+import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.repository.ProjectRepository
@@ -18,6 +19,15 @@ class RoomProjectRepository(private val dao: ReactionDao) : ProjectRepository {
         dao.updateStatus(id, status.name, error, System.currentTimeMillis())
     override suspend fun appendEvent(projectId: String, event: TimelineEvent) = dao.insertEvent(event.toEntity(projectId))
     override suspend fun getEvents(projectId: String): List<TimelineEvent> = dao.getEvents(projectId).map { it.toDomain() }
+    override suspend fun getCaptionCues(projectId: String): List<CaptionCue> =
+        dao.getCaptionCues(projectId).map { it.toDomain() }
+    override suspend fun replaceCaptionCues(projectId: String, cues: List<CaptionCue>) {
+        dao.deleteCaptionCues(projectId)
+        if (cues.isNotEmpty()) dao.insertCaptionCues(cues.map { it.toEntity(projectId) })
+    }
+    override suspend fun upsertCaptionCue(projectId: String, cue: CaptionCue) =
+        dao.upsertCaptionCue(cue.toEntity(projectId))
+    override suspend fun deleteCaptionCue(id: String) = dao.deleteCaptionCue(id)
     override suspend fun markRecordingProjectsInterrupted() = dao.markRecordingProjectsInterrupted(System.currentTimeMillis())
     override suspend fun deleteProject(id: String) = dao.deleteProject(id)
 }

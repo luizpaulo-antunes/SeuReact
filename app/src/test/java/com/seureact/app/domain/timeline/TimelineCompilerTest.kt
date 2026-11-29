@@ -130,6 +130,22 @@ class TimelineCompilerTest {
         assertEquals(null, segments[2].pointerMarker)
     }
 
+    @Test
+    fun `pointer animation start survives timeline segment splits`() {
+        val marker = PointerMarker(0.4f, 0.5f, PointerStyle.FINGER)
+        val segments = compiler.compile(listOf(
+            start(),
+            TimelineEvent.PointerPlaced(ms(1_000), 1_000, marker),
+            TimelineEvent.SourcePause(ms(1_300), 1_300),
+            TimelineEvent.PointerCleared(ms(1_900), 1_300),
+            finish(2_500, 1_900),
+        ))
+
+        assertEquals(ms(1_000), segments[1].pointerMarkerStartedNanos)
+        assertEquals(ms(1_000), segments[2].pointerMarkerStartedNanos)
+        assertEquals(null, segments[3].pointerMarkerStartedNanos)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `session without finish is rejected`() {
         compiler.compile(listOf(start(), TimelineEvent.SourcePause(ms(1_000), 1_000)))

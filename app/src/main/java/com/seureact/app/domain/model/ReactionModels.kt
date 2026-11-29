@@ -9,6 +9,7 @@ enum class ProjectStatus {
 enum class CameraShape { CIRCLE, SQUARE, ROUNDED_RECTANGLE }
 enum class CameraFacing { FRONT, BACK }
 enum class PointerStyle { FINGER, ARROW, MOUSE }
+enum class CaptionStyle { CLEAN, BOXED, KARAOKE, IMPACT, MINIMAL }
 enum class OutputAspect { ORIGINAL, PORTRAIT_9_16, LANDSCAPE_16_9, SQUARE }
 enum class OutputResolution { HD_720, FULL_HD_1080 }
 
@@ -30,6 +31,30 @@ data class PointerMarker(
     val x: Float,
     val y: Float,
     val style: PointerStyle,
+)
+
+data class CaptionSettings(
+    val enabled: Boolean = false,
+    val style: CaptionStyle = CaptionStyle.CLEAN,
+    val textColorArgb: Int = 0xFFFFFFFF.toInt(),
+    val accentColorArgb: Int = 0xFFFFD54F.toInt(),
+    val backgroundColorArgb: Int = 0xB3000000.toInt(),
+    val textScale: Float = 1f,
+    val verticalPosition: Float = 0.82f,
+)
+
+data class CaptionWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+data class CaptionCue(
+    val id: String = UUID.randomUUID().toString(),
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val words: List<CaptionWord> = emptyList(),
 )
 
 data class SourceMetadata(
@@ -54,6 +79,7 @@ data class ReactionProject(
     val cameraTransform: CameraTransform = CameraTransform(),
     val sourceVolume: Float = 1f,
     val microphoneVolume: Float = 1f,
+    val captionSettings: CaptionSettings = CaptionSettings(),
     val cameraVideoPath: String? = null,
     val microphoneAudioPath: String? = null,
     val outputUri: String? = null,

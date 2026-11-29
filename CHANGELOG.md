@@ -4,6 +4,27 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.5 - 2026-11-29
+
+### Adicionado
+
+- Legendas automáticas em português a partir do áudio bruto do microfone em aparelhos com Android 14 ou mais recente.
+- Tela de revisão para corrigir, adicionar ou excluir trechos antes de exportar o vídeo.
+- Cinco modelos de legenda: Clean, Caixa, Karaokê, Impacto e Minimal.
+- Controles de cor do texto, destaque, fundo, tamanho e posição vertical.
+- Inclusão manual de legendas como alternativa quando o reconhecimento automático não está disponível.
+
+### Melhorado
+
+- Os marcadores Toque, Seta e Clique agora têm movimentos próprios de entrada, impacto e saída, com anéis de ênfase e explosão radial no clique.
+- Preview e MP4 usam a mesma curva temporal, inclusive quando outros eventos dividem a timeline durante a animação.
+- As legendas são aplicadas depois da composição de câmera e vídeo, permanecendo na posição correta em qualquer proporção de saída.
+
+### Qualidade
+
+- Migração preserva projetos existentes e adiciona armazenamento próprio para trechos e palavras sincronizadas.
+- Testes cobrem agrupamento temporal, persistência das palavras e continuidade das animações.
+
 ## 0.3.0-rc.4 - 2026-11-29
 
 ### Corrigido
