@@ -92,8 +92,8 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 - O compositor Media3 é uma API marcada como instável; está isolado atrás de `ReactionExporter` para permitir troca por um pipeline MediaCodec/OpenGL próprio.
 - O crop e a máscara da câmera usam um efeito OpenGL que preserva as dimensões recebidas do decoder, evitando renegociação entre segmentos. Valide o pipeline nos aparelhos e GPUs que representam o público-alvo.
 - Arquivos HDR são tratados pelo comportamento padrão do Transformer; a matriz de validação deve incluir aparelhos e codecs usados pelo público-alvo.
-- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.11` reduz o custo do efeito em tempo real, usa o relógio nativo do Media3 na pós-edição e gera legendas em português com um modelo Vosk embarcado, sem depender do serviço de voz do aparelho.
+- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.12` reduz o custo do efeito em tempo real, usa o relógio nativo do Media3 na pós-edição e gera legendas em português com Whisper `base` INT8 embarcado, sem depender do serviço de voz do aparelho.
 
 ## Privacidade e arquivos
 
-Fontes importadas, vídeos brutos, projetos, áudio de transcrição e exportações permanecem no aparelho. As legendas automáticas são processadas localmente pelo modelo Vosk em português incluído no app, sem enviar áudio à internet. O MP4 final é publicado via MediaStore somente depois que a escrita termina.
+Fontes importadas, vídeos brutos, projetos, áudio de transcrição e exportações permanecem no aparelho. As legendas automáticas são processadas localmente pelo Whisper `base` multilíngue incluído no app e executado via sherpa-onnx, sem enviar áudio à internet. O MP4 final é publicado via MediaStore somente depois que a escrita termina.

@@ -9,61 +9,84 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val voskModelName = "vosk-model-small-pt-0.3"
-val voskModelUrl = "https://alphacephei.com/vosk/models/$voskModelName.zip"
-val voskModelSha256 = "6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7"
-val voskModelArchive = rootProject.layout.projectDirectory.file(".gradle/vosk-models/$voskModelName.zip")
-val generatedVoskAssets = layout.buildDirectory.dir("generated/voskAssets")
+val sherpaVersion = "2.0.3"
+val sherpaAarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-$sherpaVersion.aar"
+val sherpaAarSha256 = "4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50"
+val whisperModelName = "sherpa-onnx-whisper-base"
+val whisperModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$whisperModelName.tar.bz2"
+val whisperModelSha256 = "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"
+val sherpaCache = rootProject.layout.projectDirectory.dir(".gradle/sherpa-onnx")
+val sherpaAar = sherpaCache.file("sherpa-onnx-$sherpaVersion.aar")
+val whisperModelArchive = sherpaCache.file("$whisperModelName.tar.bz2")
+val generatedWhisperAssets = layout.buildDirectory.dir("generated/whisperAssets")
 
-val prepareVoskModel by tasks.registering {
-    inputs.property("modelUrl", voskModelUrl)
-    inputs.property("modelSha256", voskModelSha256)
-    outputs.dir(generatedVoskAssets)
+fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().joinToString("") { byte ->
+        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+    }
+}
+
+fun downloadVerified(url: String, expectedSha256: String, destination: File, description: String) {
+    if (destination.exists() && sha256(destination) == expectedSha256) return
+    destination.parentFile.mkdirs()
+    val temporaryFile = File(destination.parentFile, "${destination.name}.download")
+    temporaryFile.delete()
+    val connection = URI(url).toURL().openConnection().apply {
+        connectTimeout = 30_000
+        readTimeout = 180_000
+        setRequestProperty("User-Agent", "SeuReact-Android-Build")
+    }
+    connection.getInputStream().use { input ->
+        temporaryFile.outputStream().buffered().use(input::copyTo)
+    }
+    check(sha256(temporaryFile) == expectedSha256) {
+        "Checksum inválido para $description."
+    }
+    destination.delete()
+    check(temporaryFile.renameTo(destination)) {
+        "Não foi possível armazenar $description."
+    }
+}
+
+val prepareSherpaRuntime by tasks.registering {
+    inputs.property("runtimeUrl", sherpaAarUrl)
+    inputs.property("runtimeSha256", sherpaAarSha256)
+    outputs.file(sherpaAar)
 
     doLast {
-        val archive = voskModelArchive.asFile
+        downloadVerified(sherpaAarUrl, sherpaAarSha256, sherpaAar.asFile, "o runtime sherpa-onnx")
+    }
+}
 
-        fun checksum(file: File): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().buffered().use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            return digest.digest().joinToString("") { byte ->
-                (byte.toInt() and 0xff).toString(16).padStart(2, '0')
-            }
-        }
+val prepareWhisperModel by tasks.registering {
+    inputs.property("modelUrl", whisperModelUrl)
+    inputs.property("modelSha256", whisperModelSha256)
+    outputs.dir(generatedWhisperAssets)
 
-        if (!archive.exists() || checksum(archive) != voskModelSha256) {
-            archive.parentFile.mkdirs()
-            val temporaryArchive = File(archive.parentFile, "${archive.name}.download")
-            val connection = URI(voskModelUrl).toURL().openConnection().apply {
-                connectTimeout = 30_000
-                readTimeout = 120_000
-                setRequestProperty("User-Agent", "SeuReact-Android-Build")
-            }
-            connection.getInputStream().use { input ->
-                temporaryArchive.outputStream().buffered().use(input::copyTo)
-            }
-            check(checksum(temporaryArchive) == voskModelSha256) {
-                "Checksum inválido para o modelo Vosk em português."
-            }
-            check(temporaryArchive.renameTo(archive)) {
-                "Não foi possível armazenar o modelo Vosk baixado."
-            }
-        }
-
-        val destination = generatedVoskAssets.get().asFile
+    doLast {
+        val archive = whisperModelArchive.asFile
+        downloadVerified(whisperModelUrl, whisperModelSha256, archive, "o modelo Whisper em português")
+        val destination = generatedWhisperAssets.get().asFile
         destination.deleteRecursively()
         project.copy {
-            from(zipTree(archive))
+            from(tarTree(resources.bzip2(archive)))
+            include(
+                "$whisperModelName/base-encoder.int8.onnx",
+                "$whisperModelName/base-decoder.int8.onnx",
+                "$whisperModelName/base-tokens.txt",
+            )
             into(destination)
         }
-        File(destination, "$voskModelName/uuid").writeText(voskModelSha256)
+        File(destination, "$whisperModelName/uuid").writeText(whisperModelSha256)
     }
 }
 
@@ -75,11 +98,12 @@ android {
         applicationId = "com.seureact.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.3.0-rc.11"
+        versionCode = 23
+        versionName = "0.3.0-rc.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        ndk.abiFilters += "arm64-v8a"
     }
 
     buildTypes {
@@ -95,7 +119,8 @@ android {
     }
     buildFeatures.compose = true
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-    sourceSets["main"].assets.srcDir(generatedVoskAssets)
+    androidResources.noCompress += "onnx"
+    sourceSets["main"].assets.srcDir(generatedWhisperAssets)
 }
 
 kotlin {
@@ -141,10 +166,8 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation(files(sherpaAar).builtBy(prepareSherpaRuntime))
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
@@ -155,5 +178,5 @@ dependencies {
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(prepareVoskModel)
+    dependsOn(prepareSherpaRuntime, prepareWhisperModel)
 }

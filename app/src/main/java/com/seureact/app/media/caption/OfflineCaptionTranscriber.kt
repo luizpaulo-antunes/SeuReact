@@ -5,20 +5,23 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionCueBuilder
 import com.seureact.app.domain.model.CaptionWord
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.StorageService
 
 class OfflineCaptionTranscriber(private val context: Context) {
     suspend fun transcribe(input: File): List<CaptionCue> = withContext(Dispatchers.IO) {
@@ -47,57 +50,57 @@ class OfflineCaptionTranscriber(private val context: Context) {
     }
 
     private fun recognize(audio: File, durationMs: Long): List<CaptionCue> {
-        val modelPath = try {
-            StorageService.sync(context, MODEL_ASSET_PATH, MODEL_STORAGE_PATH)
-        } catch (error: Exception) {
-            throw IllegalStateException("Não foi possível preparar o modelo local de legendas.", error)
-        }
         val words = mutableListOf<CaptionWord>()
-        val transcripts = mutableListOf<String>()
-        val model = try {
-            Model(modelPath)
+        val recognizer = try {
+            OfflineRecognizer(context.assets, recognizerConfig())
         } catch (error: Exception) {
-            throw IllegalStateException("Não foi possível abrir o modelo local de português.", error)
+            throw IllegalStateException("Não foi possível abrir o modelo Whisper local em português.", error)
         }
         try {
-            val recognizer = Recognizer(model, TARGET_SAMPLE_RATE.toFloat())
-            try {
-                recognizer.setWords(true)
-                audio.inputStream().buffered().use { input ->
-                    val buffer = ByteArray(RECOGNIZER_BUFFER_SIZE)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (recognizer.acceptWaveForm(buffer, count)) {
-                            collectResult(recognizer.result, words, transcripts)
-                        }
-                    }
+            Pcm16WhisperChunkReader.forEach(audio, TARGET_SAMPLE_RATE) { chunk ->
+                if (!WhisperCaptionAligner.hasAudibleSignal(chunk.samples)) return@forEach
+                val stream = recognizer.createStream()
+                try {
+                    stream.acceptWaveform(chunk.samples, TARGET_SAMPLE_RATE)
+                    recognizer.decode(stream)
+                    val transcript = recognizer.getResult(stream).text
+                    words += WhisperCaptionAligner.align(
+                        text = transcript,
+                        samples = chunk.samples,
+                        sampleRate = TARGET_SAMPLE_RATE,
+                        chunkStartMs = chunk.startMs,
+                    )
+                } finally {
+                    stream.release()
                 }
-                collectResult(recognizer.finalResult, words, transcripts)
-            } finally {
-                recognizer.close()
             }
         } catch (error: Exception) {
-            throw IllegalStateException("A transcrição local não conseguiu processar o áudio.", error)
+            throw IllegalStateException("O Whisper local não conseguiu processar o áudio.", error)
         } finally {
-            model.close()
+            recognizer.release()
         }
-        return if (words.isNotEmpty()) {
-            CaptionCueBuilder.build(words.distinctBy { it.startMs to it.text }, durationMs)
-        } else {
-            CaptionCueBuilder.evenlyTimed(transcripts.joinToString(" "), durationMs)
-        }
+        return CaptionCueBuilder.build(words, durationMs)
     }
 
-    private fun collectResult(
-        json: String,
-        words: MutableList<CaptionWord>,
-        transcripts: MutableList<String>,
-    ) {
-        val result = VoskResultParser.parse(json)
-        words += result.words
-        result.text.takeIf(String::isNotBlank)?.let(transcripts::add)
-    }
+    private fun recognizerConfig(): OfflineRecognizerConfig = OfflineRecognizerConfig(
+        featConfig = FeatureConfig(
+            sampleRate = TARGET_SAMPLE_RATE,
+            featureDim = WHISPER_FEATURE_DIM,
+        ),
+        modelConfig = OfflineModelConfig(
+            whisper = OfflineWhisperModelConfig(
+                encoder = "$MODEL_ASSET_PATH/base-encoder.int8.onnx",
+                decoder = "$MODEL_ASSET_PATH/base-decoder.int8.onnx",
+                language = "pt",
+                task = "transcribe",
+                tailPaddings = WHISPER_TAIL_PADDINGS,
+            ),
+            tokens = "$MODEL_ASSET_PATH/base-tokens.txt",
+            numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, MAX_WHISPER_THREADS),
+            provider = "cpu",
+            modelType = "whisper",
+        ),
+    )
 
     private fun decodeToPcm(input: File): DecodedPcm {
         val extractor = MediaExtractor()
@@ -188,38 +191,142 @@ class OfflineCaptionTranscriber(private val context: Context) {
     )
 
     private companion object {
-        const val MODEL_ASSET_PATH = "vosk-model-small-pt-0.3"
-        const val MODEL_STORAGE_PATH = "caption-models"
+        const val MODEL_ASSET_PATH = "sherpa-onnx-whisper-base"
         const val TARGET_SAMPLE_RATE = 16_000
         const val PCM_16_BYTES = 2L
-        const val RECOGNIZER_BUFFER_SIZE = 8_192
+        const val WHISPER_FEATURE_DIM = 80
+        const val WHISPER_TAIL_PADDINGS = 300
+        const val MAX_WHISPER_THREADS = 4
         const val CODEC_TIMEOUT_US = 10_000L
     }
 }
 
-internal data class VoskRecognitionResult(
-    val text: String,
-    val words: List<CaptionWord>,
+internal data class WhisperAudioChunk(
+    val startMs: Long,
+    val samples: FloatArray,
 )
 
-internal object VoskResultParser {
-    fun parse(json: String): VoskRecognitionResult {
-        val root = JSONObject(json)
-        val result = root.optJSONArray("result")
-        val words = buildList {
-            if (result != null) {
-                for (index in 0 until result.length()) {
-                    val item = result.optJSONObject(index) ?: continue
-                    val text = item.optString("word").trim()
-                    if (text.isEmpty()) continue
-                    val startMs = (item.optDouble("start", 0.0) * 1_000.0).roundToLong()
-                    val endMs = (item.optDouble("end", 0.0) * 1_000.0).roundToLong()
-                    add(CaptionWord(text, startMs, endMs.coerceAtLeast(startMs + 1L)))
+internal object Pcm16WhisperChunkReader {
+    fun forEach(input: File, sampleRate: Int, consume: (WhisperAudioChunk) -> Unit) {
+        RandomAccessFile(input, "r").use { source ->
+            val totalSamples = source.length() / PCM_16_BYTES
+            var startSample = 0L
+            while (startSample < totalSamples) {
+                val remainingSamples = totalSamples - startSample
+                val requestedSamples = if (remainingSamples <= (MAX_CHUNK_SECONDS + MINIMUM_FINAL_CHUNK_SECONDS) * sampleRate) {
+                    remainingSamples
+                } else {
+                    min(remainingSamples, MAX_CHUNK_SECONDS * sampleRate.toLong())
+                }.toInt()
+                val bytes = ByteArray(requestedSamples * PCM_16_BYTES)
+                source.seek(startSample * PCM_16_BYTES)
+                source.readFully(bytes)
+                val samples = FloatArray(requestedSamples) { index ->
+                    val offset = index * PCM_16_BYTES
+                    val low = bytes[offset].toInt() and 0xff
+                    val high = bytes[offset + 1].toInt()
+                    (((high shl 8) or low).toShort().toFloat() / PCM_16_SCALE)
                 }
+                val hasMore = startSample + requestedSamples < totalSamples
+                val chunkLength = WhisperChunkPlanner.selectLength(samples, sampleRate, hasMore)
+                consume(
+                    WhisperAudioChunk(
+                        startMs = startSample * 1_000L / sampleRate,
+                        samples = if (chunkLength == samples.size) samples else samples.copyOf(chunkLength),
+                    ),
+                )
+                startSample += chunkLength
             }
         }
-        return VoskRecognitionResult(root.optString("text"), words)
     }
+
+    private const val PCM_16_BYTES = 2
+    private const val PCM_16_SCALE = 32_768f
+    private const val MAX_CHUNK_SECONDS = 24
+    private const val MINIMUM_FINAL_CHUNK_SECONDS = 3
+}
+
+internal object WhisperChunkPlanner {
+    fun selectLength(samples: FloatArray, sampleRate: Int, hasMore: Boolean): Int {
+        if (!hasMore || samples.size <= MINIMUM_CHUNK_SECONDS * sampleRate) return samples.size
+        val windowSize = (QUIET_WINDOW_MS * sampleRate / 1_000).coerceAtLeast(1)
+        val searchStart = MINIMUM_CHUNK_SECONDS * sampleRate
+        val searchEnd = samples.size - windowSize
+        if (searchStart >= searchEnd) return samples.size
+        var quietestStart = searchStart
+        var quietestEnergy = Float.MAX_VALUE
+        var windowStart = searchStart
+        while (windowStart <= searchEnd) {
+            var energy = 0f
+            for (index in windowStart until windowStart + windowSize) {
+                energy += abs(samples[index])
+            }
+            if (energy < quietestEnergy) {
+                quietestEnergy = energy
+                quietestStart = windowStart
+            }
+            windowStart += windowSize
+        }
+        return (quietestStart + windowSize / 2).coerceIn(searchStart, samples.size)
+    }
+
+    private const val MINIMUM_CHUNK_SECONDS = 18
+    private const val QUIET_WINDOW_MS = 200
+}
+
+internal object WhisperCaptionAligner {
+    fun hasAudibleSignal(samples: FloatArray): Boolean = samples.any { abs(it) >= MINIMUM_AUDIBLE_AMPLITUDE }
+
+    fun align(
+        text: String,
+        samples: FloatArray,
+        sampleRate: Int,
+        chunkStartMs: Long,
+    ): List<CaptionWord> {
+        val tokens = text.trim().replace(WHITESPACE, " ").split(' ').filter(String::isNotBlank)
+        if (tokens.isEmpty()) return emptyList()
+        val frameSamples = (FRAME_MS * sampleRate / 1_000).coerceAtLeast(1)
+        val frameCount = (samples.size + frameSamples - 1) / frameSamples
+        val energies = FloatArray(frameCount) { frameIndex ->
+            val start = frameIndex * frameSamples
+            val end = min(start + frameSamples, samples.size)
+            var energy = 0f
+            for (sampleIndex in start until end) {
+                energy += abs(samples[sampleIndex])
+            }
+            energy / (end - start)
+        }
+        val peakEnergy = energies.maxOrNull() ?: 0f
+        val activeThreshold = maxOf(MINIMUM_ACTIVE_AMPLITUDE, peakEnergy * ACTIVE_PEAK_RATIO)
+        val detectedFrames = IntArray(frameCount)
+        var activeCount = 0
+        energies.forEachIndexed { index, energy ->
+            if (energy >= activeThreshold) {
+                detectedFrames[activeCount] = index
+                activeCount += 1
+            }
+        }
+        val activeFrames = if (activeCount > 0) detectedFrames.copyOf(activeCount) else IntArray(frameCount) { it }
+        val chunkEndMs = chunkStartMs + samples.size * 1_000L / sampleRate
+        return tokens.mapIndexed { index, token ->
+            val position = index * activeFrames.size / tokens.size
+            val nextPosition = ((index + 1) * activeFrames.size / tokens.size).coerceAtMost(activeFrames.lastIndex)
+            val startMs = chunkStartMs + activeFrames[position] * FRAME_MS
+            val nextMs = chunkStartMs + activeFrames[nextPosition] * FRAME_MS
+            CaptionWord(
+                text = token,
+                startMs = startMs.coerceAtMost(chunkEndMs - 1L),
+                endMs = maxOf(startMs + MINIMUM_WORD_DURATION_MS, nextMs).coerceAtMost(chunkEndMs),
+            )
+        }
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+    private const val FRAME_MS = 20
+    private const val MINIMUM_WORD_DURATION_MS = 120L
+    private const val MINIMUM_AUDIBLE_AMPLITUDE = 0.0015f
+    private const val MINIMUM_ACTIVE_AMPLITUDE = 0.004f
+    private const val ACTIVE_PEAK_RATIO = 0.08f
 }
 
 internal object Pcm16MonoNormalizer {

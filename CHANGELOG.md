@@ -4,6 +4,24 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.12 - 2026-11-30
+
+### Corrigido
+
+- A transcrição deixou de retornar somente palavras isoladas em vídeos com fala brasileira, ruído ambiente ou áudio misturado da reação.
+- Vídeos longos são processados em blocos de contexto, impedindo que o reconhecimento incompleto de um trecho descarte o restante da gravação.
+
+### Melhorado
+
+- O antigo Vosk pequeno foi substituído pelo Whisper `base` multilíngue quantizado em INT8, executado localmente pelo sherpa-onnx e fixado explicitamente no idioma português.
+- Os blocos procuram uma região de menor energia para não cortar a fala no meio; todas as palavras reconhecidas são alinhadas às regiões audíveis e agrupadas nos modelos de legenda já existentes.
+- O runtime inclui somente bibliotecas ARM64 e os arquivos quantizados necessários ao Redmi 15C, sem enviar áudio ou depender da internet.
+
+### Qualidade
+
+- Runtime e modelo oficiais são verificados por SHA-256 durante o build.
+- Testes cobrem a escolha de silêncio entre blocos, a preservação de todas as palavras, o alinhamento temporal por atividade de áudio e a conversão de 48 kHz para 16 kHz.
+
 ## 0.3.0-rc.11 - 2026-11-29
 
 ### Corrigido
