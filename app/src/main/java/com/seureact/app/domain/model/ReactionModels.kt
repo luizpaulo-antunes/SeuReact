@@ -8,6 +8,7 @@ enum class ProjectStatus {
 
 enum class CameraShape { CIRCLE, SQUARE, ROUNDED_RECTANGLE }
 enum class CameraFacing { FRONT, BACK }
+enum class ReactionLayout { SOURCE_PRIMARY, CAMERA_PRIMARY }
 enum class PointerStyle { FINGER, ARROW, MOUSE }
 enum class CaptionStyle { CLEAN, BOXED, KARAOKE, IMPACT, MINIMAL }
 enum class OutputAspect { ORIGINAL, PORTRAIT_9_16, LANDSCAPE_16_9, SQUARE }

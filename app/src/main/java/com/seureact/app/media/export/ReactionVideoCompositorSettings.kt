@@ -7,12 +7,24 @@ import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.effect.StaticOverlaySettings
 import com.seureact.app.domain.model.OutputAspect
 import com.seureact.app.domain.model.OutputResolution
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.RenderSegment
+import kotlin.math.max
 import kotlin.math.min
 
 internal data class CameraOverlayScale(val x: Float, val y: Float)
+
+internal data class ReactionOverlayLayout(
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val overlayAnchorX: Float = 0f,
+    val overlayAnchorY: Float = 0f,
+    val backgroundAnchorX: Float = 0f,
+    val backgroundAnchorY: Float = 0f,
+    val alpha: Float = 1f,
+)
 
 @UnstableApi
 internal fun cameraOverlayScale(
@@ -36,6 +48,12 @@ internal fun cameraOverlayScale(
 @UnstableApi
 internal fun sourceOverlayScale(input: Size, output: Size, transform: SourceTransform): Float =
     min(output.width.toFloat() / input.width, output.height.toFloat() / input.height) * transform.scale
+
+@UnstableApi
+internal fun fullScreenOverlayScale(input: Size, output: Size, mirrored: Boolean): CameraOverlayScale {
+    val scale = max(output.width.toFloat() / input.width, output.height.toFloat() / input.height)
+    return CameraOverlayScale(if (mirrored) -scale else scale, scale)
+}
 
 @UnstableApi
 class ReactionVideoCompositorSettings(
@@ -67,30 +85,72 @@ class ReactionVideoCompositorSettings(
     }
 
     override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+        val layout = overlayLayoutAt(inputId, presentationTimeUs)
+        return StaticOverlaySettings.Builder()
+            .setScale(layout.scaleX, layout.scaleY)
+            .setOverlayFrameAnchor(layout.overlayAnchorX, layout.overlayAnchorY)
+            .setBackgroundFrameAnchor(layout.backgroundAnchorX, layout.backgroundAnchorY)
+            .setAlphaScale(layout.alpha)
+            .build()
+    }
+
+    internal fun overlayLayoutAt(inputId: Int, presentationTimeUs: Long): ReactionOverlayLayout {
         val timeNanos = presentationTimeUs * 1_000L
         val segment = segments.firstOrNull { timeNanos in it.finalStartNanos until it.finalEndNanos }
+        val cameraIsPrimary = segment?.reactionLayout == ReactionLayout.CAMERA_PRIMARY
         return when (ReactionVideoLayerOrder.layerForInputId(inputId)) {
-            ReactionVideoLayer.CAMERA -> {
+            ReactionVideoLayer.CAMERA_FOREGROUND -> {
                 val transform = segment?.cameraTransform ?: project.cameraTransform
                 val scale = cameraScaleAt(presentationTimeUs)
-                StaticOverlaySettings.Builder()
-                    .setScale(scale.x, scale.y)
-                    .setOverlayFrameAnchor(0f, 0f)
-                    .setBackgroundFrameAnchor(transform.centerX * 2f - 1f, 1f - transform.centerY * 2f)
-                    .build()
+                ReactionOverlayLayout(
+                    scaleX = scale.x,
+                    scaleY = scale.y,
+                    backgroundAnchorX = transform.centerX * 2f - 1f,
+                    backgroundAnchorY = 1f - transform.centerY * 2f,
+                    alpha = if (cameraIsPrimary) 0f else 1f,
+                )
             }
             ReactionVideoLayer.SOURCE -> {
-                val transform = segment?.sourceTransform ?: SourceTransform()
-                val anchorX = transform.focusX * 2f - 1f
-                val anchorY = 1f - transform.focusY * 2f
-                val scale = sourceOverlayScale(sourceDisplaySize, outputSize, transform)
-                StaticOverlaySettings.Builder()
-                    .setScale(scale, scale)
-                    .setOverlayFrameAnchor(anchorX, anchorY)
-                    .setBackgroundFrameAnchor(anchorX, anchorY)
-                    .build()
+                if (cameraIsPrimary) {
+                    val transform = segment?.cameraTransform ?: project.cameraTransform
+                    val shape = segment?.cameraShape ?: project.cameraShape
+                    val scale = cameraOverlayScale(
+                        sourceDisplaySize,
+                        outputSize,
+                        transform.copy(mirrored = false),
+                        shape,
+                    )
+                    ReactionOverlayLayout(
+                        scaleX = scale.x,
+                        scaleY = scale.y,
+                        backgroundAnchorX = transform.centerX * 2f - 1f,
+                        backgroundAnchorY = 1f - transform.centerY * 2f,
+                    )
+                } else {
+                    val transform = segment?.sourceTransform ?: SourceTransform()
+                    val anchorX = transform.focusX * 2f - 1f
+                    val anchorY = 1f - transform.focusY * 2f
+                    val scale = sourceOverlayScale(sourceDisplaySize, outputSize, transform)
+                    ReactionOverlayLayout(
+                        scaleX = scale,
+                        scaleY = scale,
+                        overlayAnchorX = anchorX,
+                        overlayAnchorY = anchorY,
+                        backgroundAnchorX = anchorX,
+                        backgroundAnchorY = anchorY,
+                    )
+                }
             }
-            null -> StaticOverlaySettings.Builder().build()
+            ReactionVideoLayer.CAMERA_BACKGROUND -> {
+                val transform = segment?.cameraTransform ?: project.cameraTransform
+                val scale = fullScreenOverlayScale(cameraInputSize, outputSize, transform.mirrored)
+                ReactionOverlayLayout(
+                    scaleX = scale.x,
+                    scaleY = scale.y,
+                    alpha = if (cameraIsPrimary) 1f else 0f,
+                )
+            }
+            null -> ReactionOverlayLayout()
         }
     }
 

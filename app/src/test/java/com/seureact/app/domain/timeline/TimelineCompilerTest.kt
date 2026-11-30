@@ -5,6 +5,7 @@ import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerStyle
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.model.TimelineEvent
 import org.junit.Assert.assertEquals
@@ -112,6 +113,42 @@ class TimelineCompilerTest {
 
         assertEquals(SourceTransform(), segments[0].sourceTransform)
         assertEquals(transform, segments[1].sourceTransform)
+    }
+
+    @Test
+    fun `reaction layout swaps without changing source playback position`() {
+        val segments = compiler.compile(listOf(
+            start(),
+            TimelineEvent.ReactionLayoutChanged(ms(1_000), 1_000, ReactionLayout.CAMERA_PRIMARY),
+            TimelineEvent.ReactionLayoutChanged(ms(2_000), 2_000, ReactionLayout.SOURCE_PRIMARY),
+            finish(3_000, 3_000),
+        ))
+
+        assertEquals(
+            listOf(
+                ReactionLayout.SOURCE_PRIMARY,
+                ReactionLayout.CAMERA_PRIMARY,
+                ReactionLayout.SOURCE_PRIMARY,
+            ),
+            segments.map { it.reactionLayout },
+        )
+        assertEquals(listOf(0L, 1_000L, 2_000L), segments.map { it.sourceStartMs })
+        assertEquals(listOf(1_000L, 2_000L, 3_000L), segments.map { it.sourceEndMs })
+    }
+
+    @Test
+    fun `reaction layout swap keeps paused source frame`() {
+        val segments = compiler.compile(listOf(
+            start(),
+            TimelineEvent.SourcePause(ms(1_000), 1_000),
+            TimelineEvent.ReactionLayoutChanged(ms(2_000), 1_000, ReactionLayout.CAMERA_PRIMARY),
+            finish(3_000, 1_000),
+        ))
+
+        assertEquals(ReactionLayout.CAMERA_PRIMARY, segments.last().reactionLayout)
+        assertEquals(SourceRenderMode.FROZEN, segments.last().sourceMode)
+        assertEquals(1_000, segments.last().sourceStartMs)
+        assertEquals(1_000, segments.last().sourceEndMs)
     }
 
     @Test

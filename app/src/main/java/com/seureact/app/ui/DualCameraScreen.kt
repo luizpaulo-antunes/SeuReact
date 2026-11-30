@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -113,6 +114,8 @@ fun DualCameraScreen(
     onBack: () -> Unit,
     onOpenEditor: (android.net.Uri) -> Unit,
     requestCapturePermissions: ((Boolean) -> Unit) -> Unit,
+    teleprompterSettings: TeleprompterSettings,
+    onTeleprompterSettingsChange: (TeleprompterSettings) -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -121,7 +124,7 @@ fun DualCameraScreen(
     val controller = remember { DualCameraCaptureController(context.applicationContext) }
     val previewView = remember {
         PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
@@ -144,6 +147,7 @@ fun DualCameraScreen(
     var elapsedMillis by remember { mutableLongStateOf(0L) }
     var confirmStop by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
+    val teleprompterState = rememberTeleprompterState()
 
     fun applyPip(proposed: DualCameraPipTransform) {
         runCatching { controller.updatePip(proposed) }
@@ -225,6 +229,25 @@ fun DualCameraScreen(
         while (phase == DualCameraPhase.RECORDING) {
             elapsedMillis = SystemClock.elapsedRealtime() - recordingStartedAt
             delay(100)
+        }
+    }
+    LaunchedEffect(phase, teleprompterSettings.script) {
+        when (phase) {
+            DualCameraPhase.RECORDING -> if (teleprompterSettings.script.isNotBlank()) {
+                teleprompterState.start(reset = true)
+            } else {
+                teleprompterState.hide()
+            }
+            DualCameraPhase.READY,
+            DualCameraPhase.STARTING,
+            -> teleprompterState.pause()
+            DualCameraPhase.FINALIZING,
+            DualCameraPhase.PERMISSION_REQUIRED,
+            DualCameraPhase.PERMISSION_DENIED,
+            DualCameraPhase.PREPARING,
+            DualCameraPhase.UNSUPPORTED,
+            DualCameraPhase.ERROR,
+            -> teleprompterState.hide()
         }
     }
 
@@ -365,6 +388,14 @@ fun DualCameraScreen(
                         },
                 )
             }
+            TeleprompterOverlay(
+                settings = teleprompterSettings,
+                state = teleprompterState,
+                compact = false,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(start = 16.dp, top = 88.dp, end = 16.dp)
+                    .zIndex(3f),
+            )
         }
 
         if (chromeVisible || phase !in setOf(DualCameraPhase.READY, DualCameraPhase.RECORDING)) {
@@ -437,6 +468,8 @@ fun DualCameraScreen(
             DualCameraControls(
                 phase = phase,
                 frontIsPip = frontIsPip,
+                teleprompterSettings = teleprompterSettings,
+                teleprompterState = teleprompterState,
                 onSwap = {
                     runCatching { controller.swapCameras() }
                         .onSuccess {
@@ -503,6 +536,11 @@ fun DualCameraScreen(
             },
         )
     }
+    TeleprompterEditorDialog(
+        settings = teleprompterSettings,
+        state = teleprompterState,
+        onSave = onTeleprompterSettingsChange,
+    )
 }
 
 @Composable
@@ -568,6 +606,8 @@ private fun DualCameraTopBar(
 private fun DualCameraControls(
     phase: DualCameraPhase,
     frontIsPip: Boolean,
+    teleprompterSettings: TeleprompterSettings,
+    teleprompterState: TeleprompterState,
     onSwap: () -> Unit,
     onRecord: () -> Unit,
     modifier: Modifier = Modifier,
@@ -652,7 +692,15 @@ private fun DualCameraControls(
                         }
                     }
                 }
-                Spacer(Modifier.width(88.dp))
+                Box(Modifier.width(88.dp), contentAlignment = Alignment.Center) {
+                    TeleprompterButton(
+                        settings = teleprompterSettings,
+                        state = teleprompterState,
+                        enabled = !busy,
+                        showLabel = true,
+                        darkChrome = true,
+                    )
+                }
             }
         }
     }

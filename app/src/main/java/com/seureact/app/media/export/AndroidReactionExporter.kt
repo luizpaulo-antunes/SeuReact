@@ -25,8 +25,8 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult as Media3ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.CaptionCue
+import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.timeline.RenderSegment
 import com.seureact.app.domain.timeline.SourceRenderMode
 import com.seureact.app.media.SourceVideoGeometry
@@ -118,7 +118,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         } finally {
             retriever.release()
         }
-        val cameraItems = segments.map { segment ->
+        val cameraForegroundItems = segments.map { segment ->
             editedVideo(
                 path = cameraFile.absolutePath,
                 startMs = segment.cameraStartNanos / 1_000_000L,
@@ -127,11 +127,21 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
                 videoEffects = cameraVideoEffects(segment.cameraShape),
             )
         }
+        val cameraBackgroundItems = segments.map { segment ->
+            editedVideo(
+                path = cameraFile.absolutePath,
+                startMs = segment.cameraStartNanos / 1_000_000L,
+                endMs = segment.cameraEndNanos / 1_000_000L,
+                volume = 0f,
+            )
+        }
         val sourceSequence = EditedMediaItemSequence.withAudioAndVideoFrom(sourceItems)
-        val cameraSequence = EditedMediaItemSequence.withAudioAndVideoFrom(cameraItems)
+        val cameraForegroundSequence = EditedMediaItemSequence.withAudioAndVideoFrom(cameraForegroundItems)
+        val cameraBackgroundSequence = EditedMediaItemSequence.withVideoFrom(cameraBackgroundItems)
         val sequences = mapOf(
-            ReactionVideoLayer.CAMERA to cameraSequence,
+            ReactionVideoLayer.CAMERA_FOREGROUND to cameraForegroundSequence,
             ReactionVideoLayer.SOURCE to sourceSequence,
+            ReactionVideoLayer.CAMERA_BACKGROUND to cameraBackgroundSequence,
         )
         return Composition.Builder(ReactionVideoLayerOrder.compositionOrder.map(sequences::getValue))
             .setVideoCompositorSettings(
@@ -244,6 +254,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
                 ?: 0L
             add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs))))
         }
+        addAll(sourceLayoutVideoEffects(segment.reactionLayout, segment.cameraShape))
     }
 
     private suspend fun awaitExport(

@@ -6,17 +6,22 @@ import org.junit.Test
 
 class ReactionVideoLayerOrderTest {
     @Test
-    fun `camera is primary so compositor draws it above source`() {
+    fun `layer order supports both source and camera as primary`() {
         assertEquals(
-            listOf(ReactionVideoLayer.CAMERA, ReactionVideoLayer.SOURCE),
+            listOf(
+                ReactionVideoLayer.CAMERA_FOREGROUND,
+                ReactionVideoLayer.SOURCE,
+                ReactionVideoLayer.CAMERA_BACKGROUND,
+            ),
             ReactionVideoLayerOrder.compositionOrder,
         )
     }
 
     @Test
     fun `input ids resolve to the configured layers`() {
-        assertEquals(ReactionVideoLayer.CAMERA, ReactionVideoLayerOrder.layerForInputId(0))
+        assertEquals(ReactionVideoLayer.CAMERA_FOREGROUND, ReactionVideoLayerOrder.layerForInputId(0))
         assertEquals(ReactionVideoLayer.SOURCE, ReactionVideoLayerOrder.layerForInputId(1))
-        assertNull(ReactionVideoLayerOrder.layerForInputId(2))
+        assertEquals(ReactionVideoLayer.CAMERA_BACKGROUND, ReactionVideoLayerOrder.layerForInputId(2))
+        assertNull(ReactionVideoLayerOrder.layerForInputId(3))
     }
 }

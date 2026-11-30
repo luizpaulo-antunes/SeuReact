@@ -4,6 +4,30 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.13 - 2026-11-30
+
+### Adicionado
+
+- Teleprompter compartilhado entre React horizontal, React Reels e DualCam, com editor para colar o roteiro, velocidades lenta, média e rápida, pausa, retomada, reinício e rolagem manual.
+- O roteiro e a velocidade ficam salvos localmente para sobreviver à troca de modo e à reabertura do aplicativo; o texto continua sendo apenas um apoio de tela e não aparece no MP4.
+
+### Melhorado
+
+- Reações horizontais ganharam um botão independente para alternar, durante a gravação, entre vídeo em tela cheia com câmera menor e câmera em tela cheia com vídeo menor.
+- A troca preserva a posição exata do vídeo-fonte, a continuidade do áudio e a timeline, e agora é reproduzida da mesma forma na prévia do editor e na exportação.
+- O teleprompter inicia do topo quando a gravação é confirmada, mantém a posição ao pausar ou ocultar e retoma automaticamente após uma edição feita enquanto rolava.
+
+### Qualidade
+
+- Motor de rolagem puro, monotônico e independente da taxa de quadros, sem atualizar o estado global da câmera a cada frame.
+- Oitenta e sete testes unitários aprovados, incluindo cadência, pausa, velocidade, fim do roteiro, persistência do evento de layout e composição das duas disposições.
+- Android Lint, APK debug e APK de testes instrumentados compilados localmente.
+
+### Validação pendente
+
+- Confirmar em aparelho físico que o teleprompter permanece acima das prévias nas três telas, não aparece no MP4 e continua legível com texto longo e escala de fonte ampliada.
+- Gravar e exportar uma reação horizontal alternando as camadas durante play e pause para comparar prévia, timeline, áudio e arquivo final.
+
 ## 0.3.0-rc.12 - 2026-11-30
 
 ### Corrigido

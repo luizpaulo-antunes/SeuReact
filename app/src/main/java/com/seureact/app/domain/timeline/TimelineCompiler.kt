@@ -4,6 +4,7 @@ import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.PointerMarker
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.model.TimelineEvent
 
@@ -26,6 +27,7 @@ data class RenderSegment(
     val sourceTransform: SourceTransform,
     val pointerMarker: PointerMarker?,
     val pointerMarkerStartedNanos: Long?,
+    val reactionLayout: ReactionLayout = ReactionLayout.SOURCE_PRIMARY,
 ) {
     val durationNanos: Long get() = finalEndNanos - finalStartNanos
 }
@@ -70,6 +72,7 @@ class TimelineCompiler {
                     sourceTransform = state.sourceTransform,
                     pointerMarker = state.pointerMarker,
                     pointerMarkerStartedNanos = state.pointerMarkerStartedNanos,
+                    reactionLayout = state.reactionLayout,
                 )
                 state = state.copy(sourcePositionMs = sourceEndMs)
             }
@@ -93,6 +96,7 @@ class TimelineCompiler {
         val sourceTransform: SourceTransform,
         val pointerMarker: PointerMarker?,
         val pointerMarkerStartedNanos: Long?,
+        val reactionLayout: ReactionLayout,
     ) {
         fun apply(event: TimelineEvent): State = when (event) {
             is TimelineEvent.SessionStarted -> from(event)
@@ -108,6 +112,10 @@ class TimelineCompiler {
                 sourcePositionMs = event.sourcePositionMs,
                 facing = event.facing,
                 transform = transform.copy(mirrored = event.facing == CameraFacing.FRONT),
+            )
+            is TimelineEvent.ReactionLayoutChanged -> copy(
+                sourcePositionMs = event.sourcePositionMs,
+                reactionLayout = event.layout,
             )
             is TimelineEvent.SourceTransformChanged -> copy(sourcePositionMs = event.sourcePositionMs, sourceTransform = event.transform)
             is TimelineEvent.PointerPlaced -> copy(
@@ -136,6 +144,7 @@ class TimelineCompiler {
                 sourceTransform = event.sourceTransform,
                 pointerMarker = null,
                 pointerMarkerStartedNanos = null,
+                reactionLayout = ReactionLayout.SOURCE_PRIMARY,
             )
         }
     }

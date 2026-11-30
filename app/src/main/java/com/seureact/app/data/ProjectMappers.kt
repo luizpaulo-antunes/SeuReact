@@ -18,6 +18,7 @@ import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceMetadata
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.model.TimelineEvent
@@ -157,6 +158,9 @@ fun TimelineEvent.toEntity(projectId: String): TimelineEventEntity = when (this)
     )
     is TimelineEvent.CameraShapeChanged -> base(projectId, "CAMERA_SHAPE", cameraShape = shape.name)
     is TimelineEvent.CameraSwitched -> base(projectId, "CAMERA_SWITCHED", cameraFacing = facing.name)
+    is TimelineEvent.ReactionLayoutChanged -> base(
+        projectId, "REACTION_LAYOUT_CHANGED", stringValue = layout.name,
+    )
     is TimelineEvent.SourceTransformChanged -> base(
         projectId, "SOURCE_TRANSFORM", floatValue = transform.scale,
         centerX = transform.focusX, centerY = transform.focusY,
@@ -204,6 +208,11 @@ fun TimelineEventEntity.toDomain(): TimelineEvent = when (type) {
     "CAMERA_TRANSFORM" -> TimelineEvent.CameraTransformChanged(finalTimeNanos, sourcePositionMs, transform())
     "CAMERA_SHAPE" -> TimelineEvent.CameraShapeChanged(finalTimeNanos, sourcePositionMs, CameraShape.valueOf(cameraShape!!))
     "CAMERA_SWITCHED" -> TimelineEvent.CameraSwitched(finalTimeNanos, sourcePositionMs, CameraFacing.valueOf(cameraFacing!!))
+    "REACTION_LAYOUT_CHANGED" -> TimelineEvent.ReactionLayoutChanged(
+        finalTimeNanos,
+        sourcePositionMs,
+        ReactionLayout.valueOf(stringValue ?: ReactionLayout.SOURCE_PRIMARY.name),
+    )
     "SOURCE_TRANSFORM" -> TimelineEvent.SourceTransformChanged(
         finalTimeNanos, sourcePositionMs, SourceTransform(floatValue ?: 1f, centerX ?: 0.5f, centerY ?: 0.5f),
     )

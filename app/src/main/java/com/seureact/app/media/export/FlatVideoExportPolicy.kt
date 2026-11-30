@@ -2,6 +2,7 @@ package com.seureact.app.media.export
 
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.OutputAspect
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.RenderSegment
@@ -27,6 +28,7 @@ object FlatVideoExportPolicy {
             !segment.sourceMuted &&
             closeTo(segment.sourceVolume, 1f) &&
             segment.sourceTransform == SourceTransform() &&
+            segment.reactionLayout == ReactionLayout.SOURCE_PRIMARY &&
             segment.pointerMarker == null
     }
 

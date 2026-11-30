@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +79,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.AdsClick
@@ -124,6 +126,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
@@ -143,6 +146,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -153,6 +157,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.common.util.UnstableApi
 import androidx.work.WorkInfo
+import com.seureact.app.R
 import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraOverlayGeometry
@@ -168,6 +173,7 @@ import com.seureact.app.domain.model.PointerMarkerLayout
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
@@ -183,6 +189,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) -> Unit) -> Unit) {
     val state by viewModel.state.collectAsState()
+    val teleprompterSettings by viewModel.teleprompterSettings.collectAsState()
     val projects by viewModel.projects.collectAsState()
     val activity = LocalActivity.current
     val requestedOrientation = when {
@@ -208,10 +215,18 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
             viewModel::openProject,
             viewModel::openDualCamera,
         )
-        AppScreen.STUDIO -> StudioScreen(state, viewModel, requestCapturePermissions)
+        AppScreen.STUDIO -> StudioScreen(
+            state = state,
+            viewModel = viewModel,
+            teleprompterSettings = teleprompterSettings,
+            onTeleprompterSettingsChange = viewModel::updateTeleprompterSettings,
+            requestCapturePermissions = requestCapturePermissions,
+        )
         AppScreen.DUAL_CAMERA -> DualCameraScreen(
             onBack = viewModel::backHome,
             onOpenEditor = viewModel::openDualCameraEditor,
+            teleprompterSettings = teleprompterSettings,
+            onTeleprompterSettingsChange = viewModel::updateTeleprompterSettings,
             requestCapturePermissions = requestCapturePermissions,
         )
         AppScreen.EDITOR -> PostEditorScreen(state, viewModel)
@@ -665,12 +680,15 @@ private fun sourceOrientationLabel(project: ReactionProject) = when {
 private fun StudioScreen(
     state: MainUiState,
     viewModel: MainViewModel,
+    teleprompterSettings: TeleprompterSettings,
+    onTeleprompterSettingsChange: (TeleprompterSettings) -> Unit,
     requestCapturePermissions: ((Boolean) -> Unit) -> Unit,
 ) {
     val project = state.project ?: return
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val cameraController = remember { CameraCaptureController(context) }
+    val teleprompterState = rememberTeleprompterState()
     var capturePermissionsGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
@@ -698,9 +716,19 @@ private fun StudioScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.isRecording) {
+        if (state.isRecording && teleprompterSettings.script.isNotBlank()) {
+            teleprompterState.start(reset = true)
+        } else if (!state.isRecording) {
+            teleprompterState.hide()
+        }
         while (state.isRecording) {
             viewModel.tick()
             delay(100)
+        }
+    }
+    LaunchedEffect(teleprompterSettings.script) {
+        if (state.isRecording && teleprompterSettings.script.isNotBlank()) {
+            teleprompterState.start(reset = true)
         }
     }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -725,6 +753,8 @@ private fun StudioScreen(
                         viewModel = viewModel,
                         cameraController = cameraController,
                         capturePermissionsGranted = capturePermissionsGranted,
+                        teleprompterSettings = teleprompterSettings,
+                        teleprompterState = teleprompterState,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -734,6 +764,8 @@ private fun StudioScreen(
                         viewModel = viewModel,
                         onStart = startRecording,
                         landscape = true,
+                        teleprompterSettings = teleprompterSettings,
+                        teleprompterState = teleprompterState,
                         modifier = Modifier.widthIn(min = 304.dp, max = 380.dp).fillMaxHeight(),
                     )
                 }
@@ -744,6 +776,8 @@ private fun StudioScreen(
                     viewModel = viewModel,
                     cameraController = cameraController,
                     capturePermissionsGranted = capturePermissionsGranted,
+                    teleprompterSettings = teleprompterSettings,
+                    teleprompterState = teleprompterState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )
                 StudioControls(
@@ -752,11 +786,18 @@ private fun StudioScreen(
                     viewModel = viewModel,
                     onStart = startRecording,
                     landscape = false,
+                    teleprompterSettings = teleprompterSettings,
+                    teleprompterState = teleprompterState,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
     }
+    TeleprompterEditorDialog(
+        settings = teleprompterSettings,
+        state = teleprompterState,
+        onSave = onTeleprompterSettingsChange,
+    )
 }
 
 @Composable
@@ -823,9 +864,13 @@ private fun ReactionCanvas(
     viewModel: MainViewModel,
     cameraController: CameraCaptureController,
     capturePermissionsGranted: Boolean,
+    teleprompterSettings: TeleprompterSettings,
+    teleprompterState: TeleprompterState,
     modifier: Modifier = Modifier,
 ) {
     val outputAspectRatio = CameraOverlayGeometry.outputAspectRatio(project)
+    val usesLandscapeCanvas = CameraOverlayGeometry.usesLandscapeCanvas(project)
+    val cameraIsPrimary = state.reactionLayout == ReactionLayout.CAMERA_PRIMARY
     BoxWithConstraints(
         modifier = modifier.background(Color.Black),
         contentAlignment = Alignment.Center,
@@ -836,30 +881,67 @@ private fun ReactionCanvas(
         Box(
             Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black),
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = state.sourceTransform.scale
-                    scaleY = state.sourceTransform.scale
-                    transformOrigin = TransformOrigin(state.sourceTransform.focusX, state.sourceTransform.focusY)
-                },
-                factory = {
-                    PlayerView(it).apply {
-                        player = viewModel.player
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    }
-                },
-                update = { it.player = viewModel.player },
+            val pipSize = CameraOverlayGeometry.normalizedSize(
+                project.cameraTransform,
+                project.cameraShape,
+                outputAspectRatio,
             )
-            if (state.isRecording) {
-                SourceInteractionLayer(
-                    transform = state.sourceTransform,
-                    marker = state.activePointer,
-                    markerAnimationId = state.activePointerAnimationId,
-                    onTransform = viewModel::changeSourceTransform,
-                    onTap = viewModel::placePointer,
+            val pipWidth = canvasWidth * pipSize.width
+            val pipHeight = canvasHeight * pipSize.height
+            val pipShape = cameraClipShape(project.cameraShape)
+            val sourceModifier = if (cameraIsPrimary) {
+                Modifier
+                    .offset(
+                        x = canvasWidth * project.cameraTransform.centerX - pipWidth / 2,
+                        y = canvasHeight * project.cameraTransform.centerY - pipHeight / 2,
+                    )
+                    .size(pipWidth, pipHeight)
+                    .clip(pipShape)
+                    .zIndex(2f)
+            } else {
+                Modifier.fillMaxSize().zIndex(0f)
+            }
+            Box(sourceModifier.background(Color.Black)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = if (cameraIsPrimary) 1f else state.sourceTransform.scale
+                        scaleY = if (cameraIsPrimary) 1f else state.sourceTransform.scale
+                        transformOrigin = if (cameraIsPrimary) {
+                            TransformOrigin.Center
+                        } else {
+                            TransformOrigin(state.sourceTransform.focusX, state.sourceTransform.focusY)
+                        }
+                    },
+                    factory = {
+                        texturePlayerView(it).apply {
+                            player = viewModel.player
+                            useController = false
+                            resizeMode = if (cameraIsPrimary) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = {
+                        it.player = viewModel.player
+                        it.resizeMode = if (cameraIsPrimary) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                    },
                 )
+                if (state.isRecording && !cameraIsPrimary) {
+                    SourceInteractionLayer(
+                        transform = state.sourceTransform,
+                        marker = state.activePointer,
+                        markerAnimationId = state.activePointerAnimationId,
+                        onTransform = viewModel::changeSourceTransform,
+                        onTap = viewModel::placePointer,
+                    )
+                }
             }
             CameraOverlay(
                 transform = project.cameraTransform,
@@ -869,17 +951,37 @@ private fun ReactionCanvas(
                 capturePermissionsGranted = capturePermissionsGranted,
                 onTransform = viewModel::changeTransform,
                 onFacingResolved = viewModel::setCameraFacing,
+                fullscreen = cameraIsPrimary,
+                modifier = Modifier.zIndex(if (cameraIsPrimary) 0f else 2f),
             )
             if (state.isRecording) {
                 CameraSwitchButton(
                     facing = project.cameraFacing,
                     switching = state.isSwitchingCamera,
                     onClick = viewModel::switchCamera,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).zIndex(4f),
+                )
+                if (usesLandscapeCanvas) {
+                    ReactionLayoutSwitchButton(
+                        layout = state.reactionLayout,
+                        onClick = viewModel::toggleReactionLayout,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).zIndex(4f),
+                    )
+                }
+                TeleprompterButton(
+                    settings = teleprompterSettings,
+                    state = teleprompterState,
+                    enabled = !state.isFinalizing,
+                    showLabel = false,
+                    darkChrome = true,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(
+                        end = 12.dp,
+                        bottom = if (usesLandscapeCanvas) 76.dp else 12.dp,
+                    ).zIndex(4f),
                 )
                 Text(
                     formatTime(state.elapsedNanos / 1_000_000L),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).background(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).zIndex(4f).background(
                         Color.Black.copy(alpha = 0.62f), RoundedCornerShape(8.dp),
                     ).padding(horizontal = 12.dp, vertical = 6.dp),
                     color = Color.White,
@@ -887,7 +989,26 @@ private fun ReactionCanvas(
                 )
             }
         }
+        TeleprompterOverlay(
+            settings = teleprompterSettings,
+            state = teleprompterState,
+            compact = usesLandscapeCanvas,
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(start = 12.dp, top = 56.dp, end = 12.dp)
+                .zIndex(5f),
+        )
     }
+}
+
+private fun texturePlayerView(context: android.content.Context): PlayerView {
+    val parent = android.widget.FrameLayout(context)
+    return LayoutInflater.from(context).inflate(R.layout.view_texture_player, parent, false) as PlayerView
+}
+
+private fun cameraClipShape(shape: CameraShape): Shape = when (shape) {
+    CameraShape.CIRCLE -> CircleShape
+    CameraShape.SQUARE -> RoundedCornerShape(0.dp)
+    CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
 }
 
 @Composable
@@ -927,12 +1048,53 @@ private fun CameraSwitchButton(
 }
 
 @Composable
+private fun ReactionLayoutSwitchButton(
+    layout: ReactionLayout,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val cameraIsPrimary = layout == ReactionLayout.CAMERA_PRIMARY
+    val action = if (cameraIsPrimary) {
+        "Colocar vídeo em tela cheia"
+    } else {
+        "Colocar câmera em tela cheia"
+    }
+    Surface(
+        modifier = modifier.size(52.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        tonalElevation = 4.dp,
+    ) {
+        IconButton(
+            modifier = Modifier.semantics {
+                contentDescription = action
+                stateDescription = if (cameraIsPrimary) {
+                    "Câmera em tela cheia e vídeo em miniatura"
+                } else {
+                    "Vídeo em tela cheia e câmera em miniatura"
+                }
+            },
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onClick()
+            },
+        ) {
+            Icon(Icons.Default.SwapHoriz, null)
+        }
+    }
+}
+
+@Composable
 private fun StudioControls(
     state: MainUiState,
     project: ReactionProject,
     viewModel: MainViewModel,
     onStart: () -> Unit,
     landscape: Boolean,
+    teleprompterSettings: TeleprompterSettings,
+    teleprompterState: TeleprompterState,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -942,11 +1104,13 @@ private fun StudioControls(
             if (landscape) modifier else modifier.height(90.dp),
         )
         else -> PreparationControls(
-            project,
-            viewModel,
-            onStart,
-            if (landscape) modifier else modifier.height(320.dp),
-            landscape,
+            project = project,
+            viewModel = viewModel,
+            onStart = onStart,
+            teleprompterSettings = teleprompterSettings,
+            teleprompterState = teleprompterState,
+            modifier = if (landscape) modifier else modifier.height(320.dp),
+            landscape = landscape,
         )
     }
 }
@@ -1066,6 +1230,8 @@ private fun CameraOverlay(
     capturePermissionsGranted: Boolean,
     onTransform: (CameraTransform) -> Unit,
     onFacingResolved: (CameraFacing) -> Unit,
+    fullscreen: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val owner = LocalLifecycleOwner.current
     val density = LocalDensity.current
@@ -1080,7 +1246,7 @@ private fun CameraOverlay(
             }
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { parentWidth = it.width; parentHeight = it.height }) {
+    Box(modifier.fillMaxSize().onSizeChanged { parentWidth = it.width; parentHeight = it.height }) {
         val previewSize = CameraOverlayGeometry.normalizedSize(
             transform,
             shape,
@@ -1090,13 +1256,11 @@ private fun CameraOverlay(
         val height = parentHeight * previewSize.height
         val widthDp = with(density) { width.toDp() }
         val heightDp = with(density) { height.toDp() }
-        val clipShape = when (shape) {
-            CameraShape.CIRCLE -> CircleShape
-            CameraShape.SQUARE -> RoundedCornerShape(0.dp)
-            CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
-        }
-        AndroidView(
-            modifier = Modifier
+        val clipShape = cameraClipShape(shape)
+        val previewModifier = if (fullscreen) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
                 .offset {
                     IntOffset(
                         (parentWidth * transform.centerX - width / 2).roundToInt(),
@@ -1114,10 +1278,14 @@ private fun CameraOverlay(
                             height = transform.height * zoom,
                         ))
                     }
-                },
+                }
+        }
+        AndroidView(
+            modifier = previewModifier,
             factory = { context ->
                 PreviewView(context).also { view ->
                     view.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    view.scaleType = PreviewView.ScaleType.FILL_CENTER
                     previewView = view
                 }
             },
@@ -1138,6 +1306,8 @@ private fun PreparationControls(
     project: ReactionProject,
     viewModel: MainViewModel,
     onStart: () -> Unit,
+    teleprompterSettings: TeleprompterSettings,
+    teleprompterState: TeleprompterState,
     modifier: Modifier = Modifier,
     landscape: Boolean = false,
 ) {
@@ -1189,6 +1359,16 @@ private fun PreparationControls(
         }
         item { ChoiceRow("Proporção", OutputAspect.entries, project.outputAspect, { aspectLabel(it) }) { viewModel.updateSetup(aspect = it) } }
         item { ChoiceRow("Qualidade", OutputResolution.entries, project.outputResolution, { if (it == OutputResolution.HD_720) "720p" else "1080p" }) { viewModel.updateSetup(resolution = it) } }
+        item {
+            TeleprompterButton(
+                settings = teleprompterSettings,
+                state = teleprompterState,
+                enabled = true,
+                showLabel = true,
+                darkChrome = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         item {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
@@ -1614,6 +1794,7 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
     val transform = segment?.cameraTransform ?: project.cameraTransform
     val shape = segment?.cameraShape ?: project.cameraShape
     val sourceTransform = segment?.sourceTransform ?: SourceTransform()
+    val cameraIsPrimary = segment?.reactionLayout == ReactionLayout.CAMERA_PRIMARY
     val activeCaption = state.captionCues.firstOrNull {
         originalNanos / 1_000_000L in it.startMs until it.endMs
     }
@@ -1625,76 +1806,96 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
         val availableAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else outputAspectRatio
         val canvasWidth = if (availableAspect > outputAspectRatio) maxHeight * outputAspectRatio else maxWidth
         val canvasHeight = if (availableAspect > outputAspectRatio) maxHeight else maxWidth / outputAspectRatio
-        var parentWidth by remember { mutableIntStateOf(1) }
-        var parentHeight by remember { mutableIntStateOf(1) }
-        Box(
-            Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black)
-                .onSizeChanged { parentWidth = it.width; parentHeight = it.height },
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = sourceTransform.scale
-                    scaleY = sourceTransform.scale
-                    transformOrigin = TransformOrigin(sourceTransform.focusX, sourceTransform.focusY)
-                },
-                factory = {
-                    PlayerView(it).apply {
-                        player = viewModel.player
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    }
-                },
-                update = { it.player = viewModel.player },
+        val normalizedSize = CameraOverlayGeometry.normalizedSize(transform, shape, outputAspectRatio)
+        val pipWidth = canvasWidth * normalizedSize.width
+        val pipHeight = canvasHeight * normalizedSize.height
+        val pipShape = cameraClipShape(shape)
+        val pipModifier = Modifier
+            .offset(
+                x = canvasWidth * transform.centerX - pipWidth / 2,
+                y = canvasHeight * transform.centerY - pipHeight / 2,
             )
-            if (project.cameraVideoPath != null) {
-                val normalizedSize = CameraOverlayGeometry.normalizedSize(
-                    transform,
-                    shape,
-                    parentWidth.toFloat() / parentHeight.coerceAtLeast(1),
-                )
-                val cameraWidth = parentWidth * normalizedSize.width
-                val cameraHeight = parentHeight * normalizedSize.height
-                val density = LocalDensity.current
-                val clipShape = when (shape) {
-                    CameraShape.CIRCLE -> CircleShape
-                    CameraShape.SQUARE -> RoundedCornerShape(0.dp)
-                    CameraShape.ROUNDED_RECTANGLE -> RoundedCornerShape(24.dp)
-                }
+            .size(pipWidth, pipHeight)
+            .clip(pipShape)
+            .border(2.dp, Color.White.copy(alpha = 0.9f), pipShape)
+        Box(
+            Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black),
+        ) {
+            Box(if (cameraIsPrimary) pipModifier.zIndex(2f) else Modifier.fillMaxSize().zIndex(0f)) {
                 AndroidView(
-                    modifier = Modifier.offset {
-                        IntOffset(
-                            (parentWidth * transform.centerX - cameraWidth / 2).roundToInt(),
-                            (parentHeight * transform.centerY - cameraHeight / 2).roundToInt(),
-                        )
-                    }.size(with(density) { cameraWidth.toDp() }, with(density) { cameraHeight.toDp() })
-                        .graphicsLayer { scaleX = if (transform.mirrored) -1f else 1f }
-                        .clip(clipShape)
-                        .border(2.dp, Color.White.copy(alpha = 0.9f), clipShape),
-                    factory = {
-                        PlayerView(it).apply {
-                            player = viewModel.editorCameraPlayer
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = if (cameraIsPrimary) 1f else sourceTransform.scale
+                        scaleY = if (cameraIsPrimary) 1f else sourceTransform.scale
+                        transformOrigin = if (cameraIsPrimary) {
+                            TransformOrigin.Center
+                        } else {
+                            TransformOrigin(sourceTransform.focusX, sourceTransform.focusY)
                         }
                     },
-                    update = { it.player = viewModel.editorCameraPlayer },
+                    factory = {
+                        texturePlayerView(it).apply {
+                            player = viewModel.player
+                            useController = false
+                            resizeMode = if (cameraIsPrimary) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                        }
+                    },
+                    update = {
+                        it.player = viewModel.player
+                        it.resizeMode = if (cameraIsPrimary) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                    },
                 )
             }
+            if (project.cameraVideoPath != null) {
+                Box(if (cameraIsPrimary) Modifier.fillMaxSize().zIndex(0f) else pipModifier.zIndex(2f)) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = if (transform.mirrored) -1f else 1f
+                        },
+                        factory = {
+                            texturePlayerView(it).apply {
+                                player = viewModel.editorCameraPlayer
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            }
+                        },
+                        update = {
+                            it.player = viewModel.editorCameraPlayer
+                            it.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        },
+                    )
+                }
+            }
             if (project.captionSettings.enabled && activeCaption != null) {
-                EditorCaptionOverlay(project.captionSettings, activeCaption)
+                EditorCaptionOverlay(
+                    project.captionSettings,
+                    activeCaption,
+                    Modifier.zIndex(4f),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun EditorCaptionOverlay(settings: CaptionSettings, cue: CaptionCue) {
+private fun EditorCaptionOverlay(
+    settings: CaptionSettings,
+    cue: CaptionCue,
+    modifier: Modifier = Modifier,
+) {
     val alignment = when {
         settings.verticalPosition < 0.42f -> Alignment.TopCenter
         settings.verticalPosition < 0.68f -> Alignment.Center
         else -> Alignment.BottomCenter
     }
-    Box(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 24.dp), contentAlignment = alignment) {
+    Box(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 24.dp), contentAlignment = alignment) {
         CaptionPreviewText(settings, cue.text)
     }
 }

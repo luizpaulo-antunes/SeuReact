@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,6 +29,7 @@ import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.session.RecordingFinalizationPolicy
@@ -69,6 +71,7 @@ data class MainUiState(
     val exportProgress: Int = 0,
     val exportState: WorkInfo.State? = null,
     val sourceTransform: SourceTransform = SourceTransform(),
+    val reactionLayout: ReactionLayout = ReactionLayout.SOURCE_PRIMARY,
     val pointerStyle: PointerStyle = PointerStyle.FINGER,
     val activePointer: PointerMarker? = null,
     val activePointerAnimationId: Long = 0L,
@@ -87,6 +90,19 @@ class MainViewModel(application: Application, private val container: AppContaine
     private val repository = container.projectRepository
     private val mutableState = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = mutableState.asStateFlow()
+    private val teleprompterPreferences = application.getSharedPreferences(
+        TELEPROMPTER_PREFERENCES,
+        Application.MODE_PRIVATE,
+    )
+    private val mutableTeleprompterSettings = MutableStateFlow(
+        TeleprompterSettings(
+            script = teleprompterPreferences.getString(TELEPROMPTER_SCRIPT, "").orEmpty(),
+            speed = teleprompterPreferences.getString(TELEPROMPTER_SPEED, null)
+                ?.let { stored -> runCatching { TeleprompterSpeed.valueOf(stored) }.getOrNull() }
+                ?: TeleprompterSpeed.MEDIUM,
+        ),
+    )
+    val teleprompterSettings: StateFlow<TeleprompterSettings> = mutableTeleprompterSettings.asStateFlow()
     val projects = repository.observeProjects().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val player = ExoPlayer.Builder(application).build()
     val editorCameraPlayer = ExoPlayer.Builder(application).build()
@@ -99,6 +115,14 @@ class MainViewModel(application: Application, private val container: AppContaine
     private var pointerClearJob: Job? = null
     private var captionJob: Job? = null
     private var lastEditorTickMs: Long = 0L
+
+    fun updateTeleprompterSettings(settings: TeleprompterSettings) {
+        mutableTeleprompterSettings.value = settings
+        teleprompterPreferences.edit {
+            putString(TELEPROMPTER_SCRIPT, settings.script)
+            putString(TELEPROMPTER_SPEED, settings.speed.name)
+        }
+    }
 
     fun importVideo(uri: Uri) {
         viewModelScope.launch {
@@ -289,6 +313,7 @@ class MainViewModel(application: Application, private val container: AppContaine
                         isRecording = true,
                         isSwitchingCamera = false,
                         isPlaying = true,
+                        reactionLayout = ReactionLayout.SOURCE_PRIMARY,
                         activePointer = null,
                         message = null,
                     )
@@ -368,6 +393,25 @@ class MainViewModel(application: Application, private val container: AppContaine
         }
         mutableState.value = mutableState.value.copy(isPlaying = player.isPlaying, sourcePositionMs = position)
         persist(event)
+    }
+
+    fun toggleReactionLayout() {
+        val state = mutableState.value
+        val project = state.project ?: return
+        val sessionClock = clock ?: return
+        if (!state.isRecording || !CameraOverlayGeometry.usesLandscapeCanvas(project)) return
+        val layout = if (state.reactionLayout == ReactionLayout.SOURCE_PRIMARY) {
+            ReactionLayout.CAMERA_PRIMARY
+        } else {
+            ReactionLayout.SOURCE_PRIMARY
+        }
+        val eventTimeNanos = sessionClock.elapsedNanos()
+        val sourcePositionMs = player.currentPosition
+        mutableState.value = state.copy(
+            reactionLayout = layout,
+            sourcePositionMs = sourcePositionMs,
+        )
+        persist(TimelineEvent.ReactionLayoutChanged(eventTimeNanos, sourcePositionMs, layout))
     }
 
     fun seekTo(positionMs: Long) {
@@ -1001,6 +1045,9 @@ class MainViewModel(application: Application, private val container: AppContaine
 
     private companion object {
         const val MAX_EDITOR_DRIFT_MS = 350L
+        const val TELEPROMPTER_PREFERENCES = "teleprompter_draft"
+        const val TELEPROMPTER_SCRIPT = "script"
+        const val TELEPROMPTER_SPEED = "speed"
     }
 
 }

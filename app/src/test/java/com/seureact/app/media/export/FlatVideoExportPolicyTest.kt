@@ -6,6 +6,7 @@ import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceMetadata
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.RenderSegment
@@ -50,6 +51,17 @@ class FlatVideoExportPolicyTest {
             FlatVideoExportPolicy.canReuseOriginal(
                 project().copy(cameraVideoPath = "/camera.mp4", microphoneAudioPath = "/microphone.m4a"),
                 listOf(segment()),
+                emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `camera primary layout requires composition`() {
+        assertFalse(
+            FlatVideoExportPolicy.canReuseOriginal(
+                project(),
+                listOf(segment().copy(reactionLayout = ReactionLayout.CAMERA_PRIMARY)),
                 emptyList(),
             ),
         )

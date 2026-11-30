@@ -49,6 +49,11 @@ sealed interface TimelineEvent {
         override val sourcePositionMs: Long,
         val facing: CameraFacing,
     ) : TimelineEvent
+    data class ReactionLayoutChanged(
+        override val finalTimeNanos: Long,
+        override val sourcePositionMs: Long,
+        val layout: ReactionLayout,
+    ) : TimelineEvent
     data class SourceTransformChanged(
         override val finalTimeNanos: Long,
         override val sourcePositionMs: Long,

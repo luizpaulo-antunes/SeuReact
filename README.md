@@ -1,6 +1,6 @@
 # Seu React
 
-Aplicativo Android nativo e offline para criar reações. Um vídeo local pode ser reproduzido, pausado ou reposicionado enquanto a câmera grava o comentário; fontes horizontais abrem o estúdio em paisagem e permitem alternar entre frontal e traseira durante a mesma gravação. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
+Aplicativo Android nativo e offline para criar reações. Um vídeo local pode ser reproduzido, pausado ou reposicionado enquanto a câmera grava o comentário; fontes horizontais abrem o estúdio em paisagem e permitem alternar entre frontal e traseira ou trocar qual camada ocupa a tela cheia durante a mesma gravação. React horizontal, React Reels e DualCam incluem um teleprompter de apoio que nunca é gravado no MP4. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
 
 ## Projeto
 
@@ -32,6 +32,10 @@ Pausas são exportadas como imagens com duração; seeks e repetições viram cl
 Durante a gravação, a fonte aceita zoom de `1x` a `4x`, troca ao vivo entre as câmeras frontal e traseira e toque para destacar um ponto com os marcadores Toque, Seta ou Clique. A troca reutiliza a mesma gravação CameraX, mantendo áudio e timeline contínuos. Preview e MP4 usam o mesmo pintor Canvas vetorial e as mesmas curvas de movimento; pressão, trajetória, ondas, glow e partículas são renderizados quadro a quadro sem imagens estáticas. Esses efeitos pertencem à composição e aparecem no MP4 sem incluir os controles da interface. A sessão pode ser finalizada para editar ou descartada, após confirmação, sem gerar um vídeo.
 
 Vídeos locais horizontais, incluindo arquivos em proporções comuns de YouTube como `16:9`, abrem automaticamente em paisagem. O canvas de preparação usa a proporção real da saída; por isso, posição, tamanho e formato circular, quadrado ou arredondado da câmera correspondem ao MP4 exportado. Links, streaming e download direto do YouTube não fazem parte do pipeline offline.
+
+Durante uma reação horizontal, um controle dedicado alterna entre o vídeo-fonte em tela cheia com a câmera menor e a câmera em tela cheia com o vídeo menor. A mudança vira um evento da timeline sem pausar, buscar ou recarregar a fonte, preservando o frame comentado e sendo aplicada também na pós-edição e no MP4 exportado.
+
+O teleprompter permite colar um roteiro, escolher uma das três velocidades e pausar, retomar, reiniciar ou ajustar manualmente a posição. O mesmo rascunho é compartilhado entre React horizontal, React Reels e DualCam e permanece salvo localmente. Como o componente pertence somente à interface Compose, ele não entra na captura CameraX nem na composição Media3.
 
 O botão `Gravar com DualCam` abre um fluxo separado, sem vídeo de origem. Quando o aparelho expõe um par concorrente compatível, a câmera traseira ocupa o quadro e a frontal aparece em um círculo que pode ser arrastado, redimensionado e trocado com a câmera principal antes ou durante a gravação. Ao parar, a composição entra automaticamente na pós-edição como uma faixa única; nela é possível dividir, excluir trechos, gerar e estilizar legendas antes de publicar o MP4 em `Filmes/SeuReact`.
 
@@ -72,7 +76,9 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 | MP4 vertical e horizontal | letterbox/crop e orientação corretos |
 | Troca frontal/traseira | um único MP4 legível, áudio contínuo e espelhamento correto por trecho |
 | Estúdio horizontal | abre em paisagem; painel lateral não cobre o canvas; posição da câmera coincide com a saída |
+| Troca de camada horizontal | câmera e vídeo alternam entre tela cheia e janela menor sem salto de frame ou áudio; preview e MP4 coincidem |
 | DualCam simultâneo | traseira cheia + frontal circular sem distorção; parar abre timeline e legendas; MP4 final abre com áudio |
+| Teleprompter | roteiro rola em React horizontal, Reels e DualCam; pausa e retomada mantêm a linha; texto não aparece no MP4 |
 | Formato Original | mesma proporção visual da fonte, incluindo rotação 90°/270° |
 | Câmera circular/arredondada | máscara correta no preview e no MP4 |
 | Zoom e apontadores | enquadramento e destaque coincidem com a gravação |
@@ -92,7 +98,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 - O compositor Media3 é uma API marcada como instável; está isolado atrás de `ReactionExporter` para permitir troca por um pipeline MediaCodec/OpenGL próprio.
 - O crop e a máscara da câmera usam um efeito OpenGL que preserva as dimensões recebidas do decoder, evitando renegociação entre segmentos. Valide o pipeline nos aparelhos e GPUs que representam o público-alvo.
 - Arquivos HDR são tratados pelo comportamento padrão do Transformer; a matriz de validação deve incluir aparelhos e codecs usados pelo público-alvo.
-- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.12` reduz o custo do efeito em tempo real, usa o relógio nativo do Media3 na pós-edição e gera legendas em português com Whisper `base` INT8 embarcado, sem depender do serviço de voz do aparelho.
+- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.13` acrescenta teleprompter aos três modos de gravação e troca dinâmica entre câmera e vídeo nas reações horizontais, mantendo o Whisper `base` INT8 embarcado para legendas em português sem depender do serviço de voz do aparelho.
 
 ## Privacidade e arquivos
 
