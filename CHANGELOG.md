@@ -4,6 +4,9 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+- Corrigida a exportação de legendas para limpar o bitmap reutilizado a cada frame, impedindo que uma legenda anterior permaneça ou seja desenhada por cima da seguinte.
+- Adicionado teste instrumentado que verifica a troca de legendas e a limpeza do frame quando não há legenda ativa.
+
 ## 0.3.0-rc.13 - 2026-11-30
 
 ### Adicionado

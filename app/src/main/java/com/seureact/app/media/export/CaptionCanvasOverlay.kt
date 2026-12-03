@@ -3,6 +3,7 @@ package com.seureact.app.media.export
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
@@ -29,6 +30,10 @@ internal class CaptionCanvasOverlay(
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        // Media3 reuses the same bitmap for every frame. Clear it before drawing the
+        // current cue so a previous caption cannot remain visible or accumulate with
+        // the next one when the exported video advances in time.
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val timeMs = presentationTimeUs / 1_000L
         val cue = cues.firstOrNull { timeMs in it.startMs until it.endMs } ?: return
         val baseTextSize = (minOf(canvas.width, canvas.height) * 0.058f * settings.textScale)
