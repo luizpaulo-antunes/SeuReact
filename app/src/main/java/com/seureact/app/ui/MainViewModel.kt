@@ -397,9 +397,8 @@ class MainViewModel(application: Application, private val container: AppContaine
 
     fun toggleReactionLayout() {
         val state = mutableState.value
-        val project = state.project ?: return
+        if (!state.isRecording) return
         val sessionClock = clock ?: return
-        if (!state.isRecording || !CameraOverlayGeometry.usesLandscapeCanvas(project)) return
         val layout = if (state.reactionLayout == ReactionLayout.SOURCE_PRIMARY) {
             ReactionLayout.CAMERA_PRIMARY
         } else {

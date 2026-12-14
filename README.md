@@ -1,6 +1,6 @@
 # Seu React
 
-Aplicativo Android nativo e offline para criar reações. Um vídeo local pode ser reproduzido, pausado ou reposicionado enquanto a câmera grava o comentário; fontes horizontais abrem o estúdio em paisagem e permitem alternar entre frontal e traseira ou trocar qual camada ocupa a tela cheia durante a mesma gravação. React horizontal, React Reels e DualCam incluem um teleprompter de apoio que nunca é gravado no MP4. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
+Aplicativo Android nativo e offline para criar reações. Um vídeo local pode ser reproduzido, pausado ou reposicionado enquanto a câmera grava o comentário. Em qualquer proporção, é possível alternar entre rosto e vídeo em tela cheia durante a gravação. React horizontal, React Reels e DualCam incluem um teleprompter de apoio que nunca é gravado no MP4. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
 
 ## Projeto
 
@@ -33,7 +33,7 @@ Durante a gravação, a fonte aceita zoom de `1x` a `4x`, troca ao vivo entre as
 
 Vídeos locais horizontais, incluindo arquivos em proporções comuns de YouTube como `16:9`, abrem automaticamente em paisagem. O canvas de preparação usa a proporção real da saída; por isso, posição, tamanho e formato circular, quadrado ou arredondado da câmera correspondem ao MP4 exportado. Links, streaming e download direto do YouTube não fazem parte do pipeline offline.
 
-Durante uma reação horizontal, um controle dedicado alterna entre o vídeo-fonte em tela cheia com a câmera menor e a câmera em tela cheia com o vídeo menor. A mudança vira um evento da timeline sem pausar, buscar ou recarregar a fonte, preservando o frame comentado e sendo aplicada também na pós-edição e no MP4 exportado.
+Durante a gravação de um React, toque em **Ampliar câmera** para colocar o rosto em tela cheia e o vídeo na miniatura. Toque em **Ampliar vídeo** para voltar. Em prévias estreitas, o botão exibe apenas as duas setas. Para selecionar a lente frontal ou traseira, abra **Destaques e ajustes**. A mudança vira um evento da timeline sem pausar, buscar ou recarregar a fonte, preservando o frame comentado e sendo aplicada também na pós-edição e no MP4 exportado.
 
 O teleprompter permite colar um roteiro, escolher uma das três velocidades e pausar, retomar, reiniciar ou ajustar manualmente a posição. O mesmo rascunho é compartilhado entre React horizontal, React Reels e DualCam e permanece salvo localmente. Como o componente pertence somente à interface Compose, ele não entra na captura CameraX nem na composição Media3.
 
@@ -76,7 +76,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 | MP4 vertical e horizontal | letterbox/crop e orientação corretos |
 | Troca frontal/traseira | um único MP4 legível, áudio contínuo e espelhamento correto por trecho |
 | Estúdio horizontal | abre em paisagem; painel lateral não cobre o canvas; posição da câmera coincide com a saída |
-| Troca de camada horizontal | câmera e vídeo alternam entre tela cheia e janela menor sem salto de frame ou áudio; preview e MP4 coincidem |
+| Troca de camada em retrato, paisagem e quadrado | câmera e vídeo alternam entre tela cheia e janela menor sem salto de frame ou áudio; preview e MP4 coincidem |
 | DualCam simultâneo | traseira cheia + frontal circular sem distorção; parar abre timeline e legendas; MP4 final abre com áudio |
 | Teleprompter | roteiro rola em React horizontal, Reels e DualCam; pausa e retomada mantêm a linha; texto não aparece no MP4 |
 | Formato Original | mesma proporção visual da fonte, incluindo rotação 90°/270° |

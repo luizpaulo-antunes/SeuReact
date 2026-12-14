@@ -4,6 +4,13 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.15 - 2026-12-14
+
+- No React, “Ampliar câmera” coloca o rosto em tela cheia e o vídeo em miniatura em qualquer proporção. “Ampliar vídeo” restaura a disposição anterior. O vídeo pode continuar pausado durante as duas trocas.
+- A seleção de câmera frontal ou traseira durante a gravação fica em “Destaques e ajustes”.
+
+## 0.3.0-rc.14 - 2026-12-03
+
 - Corrigida a exportação de legendas para limpar o bitmap reutilizado a cada frame, impedindo que uma legenda anterior permaneça ou seja desenhada por cima da seguinte.
 - Adicionado teste instrumentado que verifica a troca de legendas e a limpeza do frame quando não há legenda ativa.
 

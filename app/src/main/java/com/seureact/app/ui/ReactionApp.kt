@@ -139,7 +139,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -955,29 +954,19 @@ private fun ReactionCanvas(
                 modifier = Modifier.zIndex(if (cameraIsPrimary) 0f else 2f),
             )
             if (state.isRecording) {
-                CameraSwitchButton(
-                    facing = project.cameraFacing,
-                    switching = state.isSwitchingCamera,
-                    onClick = viewModel::switchCamera,
+                ReactionLayoutSwitchButton(
+                    layout = state.reactionLayout,
+                    showLabel = canvasWidth >= 240.dp,
+                    onClick = viewModel::toggleReactionLayout,
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).zIndex(4f),
                 )
-                if (usesLandscapeCanvas) {
-                    ReactionLayoutSwitchButton(
-                        layout = state.reactionLayout,
-                        onClick = viewModel::toggleReactionLayout,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).zIndex(4f),
-                    )
-                }
                 TeleprompterButton(
                     settings = teleprompterSettings,
                     state = teleprompterState,
                     enabled = !state.isFinalizing,
                     showLabel = false,
                     darkChrome = true,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(
-                        end = 12.dp,
-                        bottom = if (usesLandscapeCanvas) 76.dp else 12.dp,
-                    ).zIndex(4f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).zIndex(4f),
                 )
                 Text(
                     formatTime(state.elapsedNanos / 1_000_000L),
@@ -1012,76 +1001,30 @@ private fun cameraClipShape(shape: CameraShape): Shape = when (shape) {
 }
 
 @Composable
-private fun CameraSwitchButton(
-    facing: CameraFacing,
-    switching: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val view = LocalView.current
-    val destination = if (facing == CameraFacing.FRONT) "traseira" else "frontal"
-    Surface(
-        modifier = modifier.size(52.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        tonalElevation = 4.dp,
-    ) {
-        IconButton(
-            enabled = !switching,
-            modifier = Modifier.semantics {
-                contentDescription = "Trocar para câmera $destination"
-                if (switching) stateDescription = "Trocando câmera"
-            },
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                onClick()
-            },
-        ) {
-            if (switching) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Default.Cameraswitch, null)
-            }
-        }
-    }
-}
-
-@Composable
 private fun ReactionLayoutSwitchButton(
     layout: ReactionLayout,
+    showLabel: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
     val cameraIsPrimary = layout == ReactionLayout.CAMERA_PRIMARY
-    val action = if (cameraIsPrimary) {
-        "Colocar vídeo em tela cheia"
-    } else {
-        "Colocar câmera em tela cheia"
-    }
-    Surface(
-        modifier = modifier.size(52.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        tonalElevation = 4.dp,
+    val action = if (cameraIsPrimary) "Ampliar vídeo" else "Ampliar câmera"
+    Button(
+        onClick = {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onClick()
+        },
+        modifier = modifier.heightIn(min = 52.dp).semantics {
+            stateDescription = if (cameraIsPrimary) "Câmera em tela cheia" else "Vídeo em tela cheia"
+        },
+        colors = ButtonDefaults.filledTonalButtonColors(),
+        contentPadding = PaddingValues(horizontal = 14.dp),
     ) {
-        IconButton(
-            modifier = Modifier.semantics {
-                contentDescription = action
-                stateDescription = if (cameraIsPrimary) {
-                    "Câmera em tela cheia e vídeo em miniatura"
-                } else {
-                    "Vídeo em tela cheia e câmera em miniatura"
-                }
-            },
-            onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                onClick()
-            },
-        ) {
-            Icon(Icons.Default.SwapHoriz, null)
+        Icon(Icons.Default.SwapHoriz, contentDescription = if (showLabel) null else action)
+        if (showLabel) {
+            Spacer(Modifier.width(6.dp))
+            Text(action)
         }
     }
 }
@@ -1539,6 +1482,18 @@ private fun RecordingControls(
                     RoundedCornerShape(16.dp),
                 ).padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
+                OutlinedButton(
+                    onClick = viewModel::switchCamera,
+                    enabled = !state.isSwitchingCamera,
+                ) {
+                    Icon(Icons.Default.Cameraswitch, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(when {
+                        state.isSwitchingCamera -> "Trocando câmera…"
+                        project.cameraFacing == CameraFacing.FRONT -> "Usar câmera traseira"
+                        else -> "Usar câmera frontal"
+                    })
+                }
                 Text("Marcador ao tocar no vídeo", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PointerStyle.entries.forEach { style ->
