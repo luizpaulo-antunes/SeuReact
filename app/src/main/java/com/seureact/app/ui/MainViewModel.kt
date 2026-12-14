@@ -59,6 +59,7 @@ data class MainUiState(
     val screen: AppScreen = AppScreen.HOME,
     val project: ReactionProject? = null,
     val importing: Boolean = false,
+    val importProgress: Int? = null,
     val isRecording: Boolean = false,
     val isSwitchingCamera: Boolean = false,
     val isFinalizing: Boolean = false,
@@ -96,6 +97,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     )
     private val mutableTeleprompterSettings = MutableStateFlow(
         TeleprompterSettings(
+            enabled = teleprompterPreferences.getBoolean(TELEPROMPTER_ENABLED, false),
             script = teleprompterPreferences.getString(TELEPROMPTER_SCRIPT, "").orEmpty(),
             speed = teleprompterPreferences.getString(TELEPROMPTER_SPEED, null)
                 ?.let { stored -> runCatching { TeleprompterSpeed.valueOf(stored) }.getOrNull() }
@@ -119,29 +121,36 @@ class MainViewModel(application: Application, private val container: AppContaine
     fun updateTeleprompterSettings(settings: TeleprompterSettings) {
         mutableTeleprompterSettings.value = settings
         teleprompterPreferences.edit {
+            putBoolean(TELEPROMPTER_ENABLED, settings.enabled)
             putString(TELEPROMPTER_SCRIPT, settings.script)
             putString(TELEPROMPTER_SPEED, settings.speed.name)
         }
     }
 
-    fun importVideo(uri: Uri) {
+    fun importVideos(uris: List<Uri>) {
+        if (uris.isEmpty() || mutableState.value.importing) return
+        mutableState.value = mutableState.value.copy(importing = true, importProgress = null, message = null)
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(importing = true, message = null)
-            runCatching { container.sourceImporter.import(uri) }
-                .onSuccess { project ->
-                    repository.createProject(project)
-                    loadInPlayer(project)
-                    mutableState.value = mutableState.value.copy(
-                        screen = AppScreen.STUDIO, project = project, importing = false,
-                    )
+            try {
+                val project = container.sourceImporter.import(uris) { progress ->
+                    mutableState.value = mutableState.value.copy(importProgress = progress)
                 }
-                .onFailure { error ->
-                    mutableState.value = mutableState.value.copy(importing = false, message = error.message)
-                }
+                repository.createProject(project)
+                loadInPlayer(project)
+                mutableState.value = MainUiState(screen = AppScreen.STUDIO, project = project)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    importing = false, importProgress = null,
+                    message = "Não foi possível preparar os vídeos. ${error.localizedMessage.orEmpty()}",
+                )
+            }
         }
     }
 
     fun openProject(project: ReactionProject) {
+        if (mutableState.value.importing) return
         val destination = when (project.status) {
             ProjectStatus.PREPARING -> AppScreen.STUDIO
             ProjectStatus.RECORDING -> AppScreen.STUDIO
@@ -998,6 +1007,7 @@ class MainViewModel(application: Application, private val container: AppContaine
 
     private companion object {
         const val TELEPROMPTER_PREFERENCES = "teleprompter_draft"
+        const val TELEPROMPTER_ENABLED = "enabled"
         const val TELEPROMPTER_SCRIPT = "script"
         const val TELEPROMPTER_SPEED = "speed"
     }
