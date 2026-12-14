@@ -85,6 +85,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 | Câmera circular/arredondada | máscara correta no preview e no MP4 |
 | Zoom e apontadores | enquadramento e destaque coincidem com a gravação |
 | Descartar gravação | câmera finaliza com segurança; projeto é removido e nenhuma exportação inicia |
+| Prévia de React após finalizar | pausar a fonte, ampliar o rosto e retomar na gravação; conferir reprodução, áudio, cortes e navegação no editor |
 | Pausa de 30 segundos | fonte congelada; câmera e microfone contínuos |
 | Muitos seeks | saltos e repetições na ordem realizada |
 | Fonte sem áudio | comentário presente e sem falha na composição |

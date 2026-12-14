@@ -4,6 +4,11 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.17 - 2026-12-14
+
+- Na pós-edição do React, o cursor acompanha a reprodução real da câmera e do microfone. Cortes usam a playlist do player e o vídeo original é reposicionado ao navegar ou quando sua posição muda na gravação.
+- Durante uma pausa do vídeo original, o rosto continua em movimento na prévia. Uma troca de layout no mesmo quadro pausado preserva esse quadro.
+
 ## 0.3.0-rc.16 - 2026-12-14
 
 - Novos projetos de React usam 1080p como qualidade padrão de exportação. A opção 720p continua disponível. Projetos existentes conservam a qualidade salva.
