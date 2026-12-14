@@ -4,6 +4,11 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.16 - 2026-12-14
+
+- Novos projetos de React usam 1080p como qualidade padrão de exportação. A opção 720p continua disponível. Projetos existentes conservam a qualidade salva.
+- A prévia da câmera do React passa a priorizar 1920 × 1080 em 16:9, com seleção de resolução compatível pelo CameraX.
+
 ## 0.3.0-rc.15 - 2026-12-14
 
 - No React, “Ampliar câmera” coloca o rosto em tela cheia e o vídeo em miniatura em qualquer proporção. “Ampliar vídeo” restaura a disposição anterior. O vídeo pode continuar pausado durante as duas trocas.

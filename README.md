@@ -22,6 +22,8 @@ O MP4 bruto do CameraX contém vídeo da câmera e áudio do microfone em trilha
 
 ## Timeline
 
+Novos projetos de React exportam em Full HD (1080p) por padrão. Em **Qualidade**, selecione 720p se preferir um arquivo menor. A resolução real da câmera depende da lente e do aparelho.
+
 Todo evento armazena o tempo final relativo a `elapsedRealtimeNanos` e a posição observada da fonte. O compilador gera segmentos com dois relógios independentes:
 
 - timeline final/câmera: sempre avança;
