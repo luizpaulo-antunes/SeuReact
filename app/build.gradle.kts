@@ -98,8 +98,8 @@ android {
         applicationId = "com.seureact.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.3.0-rc.17"
+        versionCode = 29
+        versionName = "0.3.0-rc.18"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
