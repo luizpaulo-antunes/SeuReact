@@ -142,13 +142,23 @@ class TimelineCompilerTest {
             start(),
             TimelineEvent.SourcePause(ms(1_000), 1_000),
             TimelineEvent.ReactionLayoutChanged(ms(2_000), 1_000, ReactionLayout.CAMERA_PRIMARY),
-            finish(3_000, 1_000),
+            TimelineEvent.ReactionLayoutChanged(ms(3_000), 1_000, ReactionLayout.SOURCE_PRIMARY),
+            TimelineEvent.SourcePlay(ms(4_000), 1_000),
+            finish(5_000, 2_000),
         ))
 
-        assertEquals(ReactionLayout.CAMERA_PRIMARY, segments.last().reactionLayout)
-        assertEquals(SourceRenderMode.FROZEN, segments.last().sourceMode)
+        val paused = segments.subList(1, 4)
+        assertEquals(
+            listOf(ReactionLayout.SOURCE_PRIMARY, ReactionLayout.CAMERA_PRIMARY, ReactionLayout.SOURCE_PRIMARY),
+            paused.map { it.reactionLayout },
+        )
+        assertTrue(paused.all { it.sourceMode == SourceRenderMode.FROZEN })
+        assertTrue(paused.all { it.sourceStartMs == 1_000L && it.sourceEndMs == 1_000L })
+        assertTrue(segments.all { it.cameraFacing == CameraFacing.FRONT })
+        assertEquals(ms(5_000), segments.sumOf { it.cameraEndNanos - it.cameraStartNanos })
+        assertEquals(SourceRenderMode.PLAYING, segments.last().sourceMode)
         assertEquals(1_000, segments.last().sourceStartMs)
-        assertEquals(1_000, segments.last().sourceEndMs)
+        assertEquals(2_000, segments.last().sourceEndMs)
     }
 
     @Test

@@ -82,7 +82,7 @@ data class ReactionProject(
     val metadata: SourceMetadata,
     val status: ProjectStatus = ProjectStatus.PREPARING,
     val outputAspect: OutputAspect = OutputAspect.ORIGINAL,
-    val outputResolution: OutputResolution = OutputResolution.HD_720,
+    val outputResolution: OutputResolution = OutputResolution.FULL_HD_1080,
     val cameraFacing: CameraFacing = CameraFacing.FRONT,
     val cameraShape: CameraShape = CameraShape.CIRCLE,
     val cameraTransform: CameraTransform = CameraTransform(),

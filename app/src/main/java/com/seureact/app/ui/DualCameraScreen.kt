@@ -147,7 +147,7 @@ fun DualCameraScreen(
     var elapsedMillis by remember { mutableLongStateOf(0L) }
     var confirmStop by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
-    val teleprompterState = rememberTeleprompterState()
+    val teleprompterState = rememberTeleprompterState(teleprompterSettings, onTeleprompterSettingsChange)
 
     fun applyPip(proposed: DualCameraPipTransform) {
         runCatching { controller.updatePip(proposed) }
@@ -231,14 +231,14 @@ fun DualCameraScreen(
             delay(100)
         }
     }
-    LaunchedEffect(phase, teleprompterSettings.script) {
+    LaunchedEffect(phase) {
         when (phase) {
-            DualCameraPhase.RECORDING -> if (teleprompterSettings.script.isNotBlank()) {
-                teleprompterState.start(reset = true)
+            DualCameraPhase.RECORDING -> teleprompterState.onRecordingStarted(teleprompterSettings)
+            DualCameraPhase.READY -> if (teleprompterSettings.canOpenOnRecording) {
+                teleprompterState.saveAndShow()
             } else {
                 teleprompterState.hide()
             }
-            DualCameraPhase.READY,
             DualCameraPhase.STARTING,
             -> teleprompterState.pause()
             DualCameraPhase.FINALIZING,
