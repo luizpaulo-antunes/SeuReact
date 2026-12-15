@@ -7,10 +7,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ToInt16PcmAudioProcessor
@@ -21,22 +19,13 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
-import androidx.media3.transformer.ExportException
-import androidx.media3.transformer.ExportResult as Media3ExportResult
-import androidx.media3.transformer.ProgressHolder
-import androidx.media3.transformer.Transformer
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.timeline.RenderSegment
 import com.seureact.app.domain.timeline.SourceRenderMode
 import com.seureact.app.media.SourceVideoGeometry
 import java.io.File
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 @UnstableApi
@@ -65,7 +54,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         val temporaryOutput = File(exportDirectory, "${project.id}.mp4")
         if (temporaryOutput.exists()) temporaryOutput.delete()
         val composition = withContext(Dispatchers.IO) { buildComposition(project, segments, captions, cameraFile) }
-        awaitExport(composition, temporaryOutput, onProgress)
+        transformToMp4(context, composition, temporaryOutput, onProgress)
         val outputUri = withContext(Dispatchers.IO) { copyToGallery(project, temporaryOutput) }
         return ExportResult(outputUri, segments.last().finalEndNanos / 1_000_000L)
     }
@@ -255,44 +244,6 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
             add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs))))
         }
         addAll(sourceLayoutVideoEffects(segment.reactionLayout, segment.cameraShape))
-    }
-
-    private suspend fun awaitExport(
-        composition: Composition,
-        output: File,
-        onProgress: suspend (Int) -> Unit,
-    ) = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { continuation ->
-            lateinit var transformer: Transformer
-            transformer = Transformer.Builder(context)
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: Media3ExportResult) {
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-
-                    override fun onError(
-                        composition: Composition,
-                        exportResult: Media3ExportResult,
-                        exportException: ExportException,
-                    ) {
-                        if (continuation.isActive) continuation.resumeWithException(exportException)
-                    }
-                })
-                .build()
-            continuation.invokeOnCancellation { transformer.cancel() }
-            transformer.start(composition, output.absolutePath)
-            kotlinx.coroutines.CoroutineScope(continuation.context).launch {
-                val holder = ProgressHolder()
-                while (continuation.isActive) {
-                    if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(holder.progress.coerceIn(0, 99))
-                    }
-                    delay(500)
-                }
-            }
-        }
     }
 
     private fun copyToGallery(project: ReactionProject, source: File): Uri {

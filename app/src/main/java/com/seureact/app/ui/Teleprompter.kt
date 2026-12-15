@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,7 +84,10 @@ private const val MAX_TELEPROMPTER_CHARACTERS = 20_000
 data class TeleprompterSettings(
     val script: String = "",
     val speed: TeleprompterSpeed = TeleprompterSpeed.MEDIUM,
-)
+    val enabled: Boolean = false,
+) {
+    val canOpenOnRecording: Boolean get() = enabled && script.isNotBlank()
+}
 
 enum class TeleprompterSpeed(
     val label: String,
@@ -100,6 +104,7 @@ enum class TeleprompterPhase { PAUSED, RUNNING, FINISHED }
 class TeleprompterState internal constructor(
     visible: Boolean = false,
     editing: Boolean = false,
+    private val onVisibilitySelected: (Boolean) -> Unit,
 ) {
     private var resumeAfterEditing = false
     var isVisible by mutableStateOf(visible)
@@ -161,22 +166,39 @@ class TeleprompterState internal constructor(
         phase = TeleprompterPhase.FINISHED
     }
 
-    companion object {
-        val Saver: Saver<TeleprompterState, List<Boolean>> = Saver(
-            save = { listOf(it.isVisible, it.isEditing) },
-            restore = { saved ->
-                TeleprompterState(
-                    visible = saved.getOrElse(0) { false },
-                    editing = saved.getOrElse(1) { false },
-                )
-            },
-        )
+    fun hideByUser() {
+        onVisibilitySelected(false)
+        hide()
+    }
+
+    fun showByUser() {
+        onVisibilitySelected(true)
+        start()
+    }
+
+    fun onRecordingStarted(settings: TeleprompterSettings) {
+        if (settings.canOpenOnRecording) start(reset = true) else hide()
     }
 }
 
 @Composable
-fun rememberTeleprompterState(): TeleprompterState = rememberSaveable(saver = TeleprompterState.Saver) {
-    TeleprompterState()
+fun rememberTeleprompterState(
+    settings: TeleprompterSettings,
+    onSettingsChange: (TeleprompterSettings) -> Unit,
+): TeleprompterState {
+    val updateVisibility by rememberUpdatedState<(Boolean) -> Unit> { enabled ->
+        onSettingsChange(settings.copy(enabled = enabled))
+    }
+    fun create(editing: Boolean) = TeleprompterState(
+        visible = settings.canOpenOnRecording,
+        editing = editing,
+        onVisibilitySelected = { updateVisibility(it) },
+    )
+    val saver = Saver<TeleprompterState, List<Boolean>>(
+        save = { listOf(it.isVisible, it.isEditing) },
+        restore = { create(editing = it.getOrElse(1) { false }) },
+    )
+    return rememberSaveable(saver = saver) { create(editing = false) }
 }
 
 @Composable
@@ -206,8 +228,8 @@ fun TeleprompterButton(
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         when {
             !hasScript -> state.openEditor()
-            state.isVisible -> state.hide()
-            else -> state.start(reset = state.phase == TeleprompterPhase.FINISHED)
+            state.isVisible -> state.hideByUser()
+            else -> state.showByUser()
         }
     }
     val semanticsModifier = Modifier.semantics {
@@ -435,7 +457,7 @@ private fun TeleprompterHeader(state: TeleprompterState) {
         IconButton(onClick = state::openEditor, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Edit, "Editar roteiro", tint = Color.White)
         }
-        IconButton(onClick = state::hide, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = state::hideByUser, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Close, "Ocultar teleprompter", tint = Color.White)
         }
     }
@@ -507,7 +529,7 @@ fun TeleprompterEditorDialog(
                         onSave(TeleprompterSettings(speed = speed))
                         state.hide()
                     } else {
-                        onSave(TeleprompterSettings(script = draft.trim(), speed = speed))
+                        onSave(TeleprompterSettings(script = draft.trim(), speed = speed, enabled = true))
                         state.saveAndShow()
                     }
                 },

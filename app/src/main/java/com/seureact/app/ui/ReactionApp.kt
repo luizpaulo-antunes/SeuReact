@@ -210,7 +210,7 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
         AppScreen.HOME -> HomeScreen(
             projects,
             state,
-            viewModel::importVideo,
+            viewModel::importVideos,
             viewModel::openProject,
             viewModel::openDualCamera,
         )
@@ -245,11 +245,11 @@ fun ReactionApp(viewModel: MainViewModel, requestCapturePermissions: ((Boolean) 
 private fun HomeScreen(
     projects: List<ReactionProject>,
     state: MainUiState,
-    onImport: (Uri) -> Unit,
+    onImport: (List<Uri>) -> Unit,
     onOpen: (ReactionProject) -> Unit,
     onDualCamera: () -> Unit,
 ) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onImport) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), onImport)
     val resumableProject = projects.firstOrNull {
         it.status == ProjectStatus.PREPARING ||
             it.status == ProjectStatus.INTERRUPTED ||
@@ -257,7 +257,12 @@ private fun HomeScreen(
             it.status == ProjectStatus.FAILED
     }
     val launchPicker = {
-        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        picker.launch(
+            PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                .setOrderedSelection(true)
+                .build(),
+        )
     }
     Box(
         Modifier.fillMaxSize().background(
@@ -277,6 +282,7 @@ private fun HomeScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     HomeHero(
                         importing = state.importing,
+                        importProgress = state.importProgress,
                         onNewReaction = launchPicker,
                         onDualCamera = onDualCamera,
                     )
@@ -311,6 +317,7 @@ private fun HomeScreen(
 @Composable
 private fun HomeHero(
     importing: Boolean,
+    importProgress: Int?,
     onNewReaction: () -> Unit,
     onDualCamera: () -> Unit,
 ) {
@@ -354,7 +361,7 @@ private fun HomeHero(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "Escolha um vídeo, comente e transforme tudo em um único react.",
+                "Escolha um ou mais vídeos para comentar em sequência.",
                 color = Color.White.copy(alpha = 0.84f),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxWidth(0.88f),
@@ -374,7 +381,7 @@ private fun HomeHero(
                 if (importing) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = Color(0xFF35101F), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Importando vídeo…")
+                    Text(importProgress?.let { "Preparando sequência · $it%" } ?: "Preparando vídeos…")
                 } else {
                     Icon(Icons.Default.Add, null)
                     Spacer(Modifier.width(8.dp))
@@ -687,7 +694,7 @@ private fun StudioScreen(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val cameraController = remember { CameraCaptureController(context) }
-    val teleprompterState = rememberTeleprompterState()
+    val teleprompterState = rememberTeleprompterState(teleprompterSettings, onTeleprompterSettingsChange)
     var capturePermissionsGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
@@ -715,19 +722,10 @@ private fun StudioScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.isRecording) {
-        if (state.isRecording && teleprompterSettings.script.isNotBlank()) {
-            teleprompterState.start(reset = true)
-        } else if (!state.isRecording) {
-            teleprompterState.hide()
-        }
+        if (state.isRecording) teleprompterState.onRecordingStarted(teleprompterSettings)
         while (state.isRecording) {
             viewModel.tick()
             delay(100)
-        }
-    }
-    LaunchedEffect(teleprompterSettings.script) {
-        if (state.isRecording && teleprompterSettings.script.isNotBlank()) {
-            teleprompterState.start(reset = true)
         }
     }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
