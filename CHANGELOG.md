@@ -4,6 +4,21 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.0-rc.18 - 2026-12-14
+
+- O teleprompter começa desativado. Mostrar ou ocultar o roteiro salva a escolha para as próximas gravações de React e DualCam.
+- “Criar novo react” aceita um ou vários vídeos. Para seleções múltiplas, o estúdio prepara uma sequência local com a proporção do primeiro vídeo e mostra o progresso. Pausa, navegação, pós-edição e exportação usam essa mesma sequência.
+
+## 0.3.0-rc.17 - 2026-12-14
+
+- Na pós-edição do React, o cursor acompanha a reprodução real da câmera e do microfone. Cortes usam a playlist do player e o vídeo original é reposicionado ao navegar ou quando sua posição muda na gravação.
+- Durante uma pausa do vídeo original, o rosto continua em movimento na prévia. Uma troca de layout no mesmo quadro pausado preserva esse quadro.
+
+## 0.3.0-rc.16 - 2026-12-14
+
+- Novos projetos de React usam 1080p como qualidade padrão de exportação. A opção 720p continua disponível. Projetos existentes conservam a qualidade salva.
+- A prévia da câmera do React passa a priorizar 1920 × 1080 em 16:9, com seleção de resolução compatível pelo CameraX.
+
 ## 0.3.0-rc.15 - 2026-12-14
 
 - No React, “Ampliar câmera” coloca o rosto em tela cheia e o vídeo em miniatura em qualquer proporção. “Ampliar vídeo” restaura a disposição anterior. O vídeo pode continuar pausado durante as duas trocas.

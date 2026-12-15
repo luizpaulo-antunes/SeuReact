@@ -2,8 +2,12 @@ package com.seureact.app.media.capture
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.ExperimentalPersistentRecording
@@ -136,7 +140,16 @@ class CameraCaptureController(private val context: Context) {
     ) {
         cameraProvider.unbindAll()
         isBound = false
-        val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+        val previewSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+            )
+            .build()
+        val preview = Preview.Builder()
+            .setResolutionSelector(previewSelector)
+            .build()
+            .also { it.surfaceProvider = view.surfaceProvider }
         cameraProvider.bindToLifecycle(owner, selector(cameraFacing), preview, capture)
         facing = cameraFacing
         isBound = true

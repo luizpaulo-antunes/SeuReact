@@ -6,6 +6,7 @@ import com.seureact.app.domain.model.CameraFacing
 import com.seureact.app.domain.model.CameraShape
 import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.OutputAspect
+import com.seureact.app.domain.model.OutputResolution
 import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.model.SourceMetadata
@@ -19,23 +20,19 @@ import org.junit.Test
 @UnstableApi
 class ReactionVideoCompositorSettingsTest {
     @Test
-    fun `original output keeps portrait source aspect ratio`() {
+    fun `portrait reaction defaults to full HD and respects an explicit HD selection`() {
         val project = ReactionProject(
             sourceUri = "content://source",
             localSourcePath = "/source.mp4",
             metadata = SourceMetadata("vertical.mp4", 1_000, 1080, 1920, true, "video/mp4"),
         )
-        val settings = ReactionVideoCompositorSettings(
-            project,
-            emptyList(),
-            sourceDisplaySize = Size(1080, 1920),
-            cameraInputSize = Size(1080, 1920),
-        )
+        val portrait = Size(1080, 1920)
+        fun outputSize(reaction: ReactionProject) =
+            ReactionVideoCompositorSettings(reaction, emptyList(), cameraInputSize = portrait)
+                .getOutputSize(listOf(portrait, portrait, portrait))
 
-        val output = settings.getOutputSize(listOf(Size(1920, 1080), Size(1080, 1920), Size(1920, 1080)))
-
-        assertEquals(720, output.width)
-        assertEquals(1280, output.height)
+        assertEquals(portrait, outputSize(project))
+        assertEquals(Size(720, 1280), outputSize(project.copy(outputResolution = OutputResolution.HD_720)))
     }
 
     @Test

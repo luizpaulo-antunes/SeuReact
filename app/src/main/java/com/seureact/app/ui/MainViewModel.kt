@@ -2,7 +2,6 @@ package com.seureact.app.ui
 
 import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.core.content.edit
@@ -34,6 +33,7 @@ import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.session.RecordingFinalizationPolicy
 import com.seureact.app.domain.session.RecordingCompletionIntent
+import com.seureact.app.domain.timeline.ReactionPreviewSource
 import com.seureact.app.domain.timeline.RenderSegment
 import com.seureact.app.domain.timeline.SourceRenderMode
 import com.seureact.app.domain.timeline.TimelineCompiler
@@ -59,6 +59,7 @@ data class MainUiState(
     val screen: AppScreen = AppScreen.HOME,
     val project: ReactionProject? = null,
     val importing: Boolean = false,
+    val importProgress: Int? = null,
     val isRecording: Boolean = false,
     val isSwitchingCamera: Boolean = false,
     val isFinalizing: Boolean = false,
@@ -96,6 +97,7 @@ class MainViewModel(application: Application, private val container: AppContaine
     )
     private val mutableTeleprompterSettings = MutableStateFlow(
         TeleprompterSettings(
+            enabled = teleprompterPreferences.getBoolean(TELEPROMPTER_ENABLED, false),
             script = teleprompterPreferences.getString(TELEPROMPTER_SCRIPT, "").orEmpty(),
             speed = teleprompterPreferences.getString(TELEPROMPTER_SPEED, null)
                 ?.let { stored -> runCatching { TeleprompterSpeed.valueOf(stored) }.getOrNull() }
@@ -114,34 +116,41 @@ class MainViewModel(application: Application, private val container: AppContaine
     private var finalizationTimeout: Job? = null
     private var pointerClearJob: Job? = null
     private var captionJob: Job? = null
-    private var lastEditorTickMs: Long = 0L
+    private val previewSource = ReactionPreviewSource()
 
     fun updateTeleprompterSettings(settings: TeleprompterSettings) {
         mutableTeleprompterSettings.value = settings
         teleprompterPreferences.edit {
+            putBoolean(TELEPROMPTER_ENABLED, settings.enabled)
             putString(TELEPROMPTER_SCRIPT, settings.script)
             putString(TELEPROMPTER_SPEED, settings.speed.name)
         }
     }
 
-    fun importVideo(uri: Uri) {
+    fun importVideos(uris: List<Uri>) {
+        if (uris.isEmpty() || mutableState.value.importing) return
+        mutableState.value = mutableState.value.copy(importing = true, importProgress = null, message = null)
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(importing = true, message = null)
-            runCatching { container.sourceImporter.import(uri) }
-                .onSuccess { project ->
-                    repository.createProject(project)
-                    loadInPlayer(project)
-                    mutableState.value = mutableState.value.copy(
-                        screen = AppScreen.STUDIO, project = project, importing = false,
-                    )
+            try {
+                val project = container.sourceImporter.import(uris) { progress ->
+                    mutableState.value = mutableState.value.copy(importProgress = progress)
                 }
-                .onFailure { error ->
-                    mutableState.value = mutableState.value.copy(importing = false, message = error.message)
-                }
+                repository.createProject(project)
+                loadInPlayer(project)
+                mutableState.value = MainUiState(screen = AppScreen.STUDIO, project = project)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    importing = false, importProgress = null,
+                    message = "Não foi possível preparar os vídeos. ${error.localizedMessage.orEmpty()}",
+                )
+            }
         }
     }
 
     fun openProject(project: ReactionProject) {
+        if (mutableState.value.importing) return
         val destination = when (project.status) {
             ProjectStatus.PREPARING -> AppScreen.STUDIO
             ProjectStatus.RECORDING -> AppScreen.STUDIO
@@ -654,40 +663,51 @@ class MainViewModel(application: Application, private val container: AppContaine
     }
 
     fun seekEditor(positionMs: Long) {
-        val target = positionMs.coerceIn(0L, mutableState.value.editorDurationMs)
-        syncEditorPlayers(target, forceSeek = true)
+        val state = mutableState.value
+        val target = positionMs.coerceIn(0L, state.editorDurationMs)
+        val located = TimelineEditor.locate(state.editClips, target * 1_000_000L) ?: return
+        val positionInClipMs = (located.originalPositionNanos - located.clip.startNanos) / 1_000_000L
+        editorClockPlayer(state).seekTo(located.clipIndex, positionInClipMs)
+        updateEditorPlayback(state, target, located.clip, located.originalPositionNanos, forceSourceSeek = true)
     }
 
     fun toggleEditorPlayback() {
-        if (mutableState.value.isEditorPlaying) {
+        val state = mutableState.value
+        if (state.isEditorPlaying) {
             pauseEditorPlayback()
             return
         }
-        if (mutableState.value.editorDurationMs <= 0L) return
-        if (mutableState.value.editorPositionMs >= mutableState.value.editorDurationMs) seekEditor(0L)
-        val flatDualCamera = isFlatDualCameraProject(mutableState.value.project)
-        if (!flatDualCamera) lastEditorTickMs = SystemClock.elapsedRealtime()
+        if (state.editorDurationMs <= 0L) return
+        if (state.editorPositionMs >= state.editorDurationMs) seekEditor(0L)
         mutableState.value = mutableState.value.copy(isEditorPlaying = true)
-        syncEditorPlayers(mutableState.value.editorPositionMs, forceSeek = !flatDualCamera)
+        tickEditor()
     }
 
     fun tickEditor() {
         val state = mutableState.value
         if (!state.isEditorPlaying) return
-        if (isFlatDualCameraProject(state.project)) {
-            tickFlatDualCameraEditor(state)
+        val clockPlayer = editorClockPlayer(state)
+        val playbackError = clockPlayer.playerError ?: player.playerError
+        if (playbackError != null) {
+            pauseEditorPlayback()
+            mutableState.value = mutableState.value.copy(
+                message = "Falha na reprodução da prévia (${playbackError.errorCodeName}).",
+            )
             return
         }
-        val now = SystemClock.elapsedRealtime()
-        val delta = (now - lastEditorTickMs).coerceIn(0L, 250L)
-        lastEditorTickMs = now
-        val target = state.editorPositionMs + delta
-        if (target >= state.editorDurationMs) {
-            syncEditorPlayers(state.editorDurationMs, forceSeek = true)
+        val index = clockPlayer.currentMediaItemIndex
+        val clip = state.editClips.getOrNull(index) ?: return
+        if (clockPlayer.playbackState == Player.STATE_ENDED) {
+            mutableState.value = state.copy(editorPositionMs = state.editorDurationMs, selectedClipId = clip.id)
             pauseEditorPlayback()
-        } else {
-            syncEditorPlayers(target, forceSeek = false)
+            return
         }
+        val inClipNanos = (clockPlayer.currentPosition * 1_000_000L).coerceIn(0L, clip.durationNanos)
+        val editedNanos = TimelineEditor.editedPositionNanos(state.editClips, index, inClipNanos) ?: return
+        updateEditorPlayback(
+            state, editedNanos / 1_000_000L, clip,
+            clip.startNanos + inClipNanos.coerceAtMost(clip.durationNanos - 1L),
+        )
     }
 
     fun selectEditClip(clipId: String) {
@@ -792,12 +812,9 @@ class MainViewModel(application: Application, private val container: AppContaine
                 }
             }
             val cues = repository.getCaptionCues(project.id)
+            editorCameraPlayer.pause()
             editorCameraPlayer.clearMediaItems()
-            project.cameraVideoPath?.let { path ->
-                editorCameraPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
-                editorCameraPlayer.prepare()
-                editorCameraPlayer.volume = (project.microphoneVolume * 0.7f).coerceIn(0f, 1f)
-            }
+            editorCameraPlayer.volume = (project.microphoneVolume * 0.7f).coerceIn(0f, 1f)
             player.volume = (project.sourceVolume * 0.7f).coerceIn(0f, 1f)
             val durationMs = TimelineEditor.totalDurationNanos(clips) / 1_000_000L
             mutableState.value = mutableState.value.copy(
@@ -812,11 +829,7 @@ class MainViewModel(application: Application, private val container: AppContaine
                 captionCues = cues,
                 captionError = null,
             )
-            if (isFlatDualCameraProject(project)) {
-                configureFlatDualCameraPlaylist(project, clips, 0L)
-            } else {
-                syncEditorPlayers(0L, forceSeek = true)
-            }
+            configureEditorPlaylist(project, clips, 0L)
         }
     }
 
@@ -907,77 +920,57 @@ class MainViewModel(application: Application, private val container: AppContaine
             editorDurationMs = durationMs,
             isEditorPlaying = false,
         )
-        if (isFlatDualCameraProject(project)) {
-            configureFlatDualCameraPlaylist(project, clips, target)
-        } else {
-            syncEditorPlayers(target, forceSeek = true)
-        }
+        configureEditorPlaylist(project, clips, target)
         viewModelScope.launch { repository.replaceEditClips(project.id, clips) }
     }
 
-    private fun syncEditorPlayers(positionMs: Long, forceSeek: Boolean) {
-        val state = mutableState.value
-        val located = TimelineEditor.locate(state.editClips, positionMs * 1_000_000L)
-        if (located == null) {
-            mutableState.value = state.copy(editorPositionMs = positionMs)
-            return
-        }
-        if (isFlatDualCameraProject(state.project)) {
-            val positionInClipMs = (located.originalPositionNanos - located.clip.startNanos) / 1_000_000L
-            if (forceSeek ||
-                player.currentMediaItemIndex != located.clipIndex ||
-                kotlin.math.abs(player.currentPosition - positionInClipMs) > MAX_EDITOR_DRIFT_MS
-            ) {
-                player.seekTo(located.clipIndex, positionInClipMs)
-            }
-            editorCameraPlayer.pause()
-            if (state.isEditorPlaying) player.play() else player.pause()
-            mutableState.value = state.copy(
-                editorPositionMs = positionMs,
-                selectedClipId = located.clip.id,
-            )
-            return
-        }
-        val originalMs = located.originalPositionNanos / 1_000_000L
-        val segment = state.recordedSegments.firstOrNull {
-            located.originalPositionNanos in it.finalStartNanos until it.finalEndNanos
-        } ?: state.recordedSegments.lastOrNull()
-        if (state.project?.cameraVideoPath != null &&
-            (forceSeek || kotlin.math.abs(editorCameraPlayer.currentPosition - originalMs) > 350L)
-        ) {
-            editorCameraPlayer.seekTo(originalMs)
-        }
-        val sourcePosition = segment?.let {
-            if (it.sourceMode == SourceRenderMode.PLAYING) {
-                it.sourceStartMs + (located.originalPositionNanos - it.finalStartNanos) / 1_000_000L
-            } else {
-                it.sourceStartMs
-            }
-        } ?: 0L
-        if (forceSeek || kotlin.math.abs(player.currentPosition - sourcePosition) > 350L) player.seekTo(sourcePosition)
-        if (state.isEditorPlaying) {
-            if (state.project?.cameraVideoPath != null) editorCameraPlayer.play()
-            if (segment?.sourceMode == SourceRenderMode.PLAYING) player.play() else player.pause()
+    // The camera and microphone run continuously, including while the imported video is frozen.
+    // DualCam already contains both views in its single source file.
+    private fun editorClockPlayer(state: MainUiState): ExoPlayer =
+        if (state.project?.cameraVideoPath != null) editorCameraPlayer else player
+
+    private fun updateEditorPlayback(
+        state: MainUiState,
+        positionMs: Long,
+        clip: EditClip,
+        originalNanos: Long,
+        forceSourceSeek: Boolean = false,
+    ) {
+        if (state.project?.cameraVideoPath == null) {
+            player.setEditorPlaying(state.isEditorPlaying)
         } else {
-            editorCameraPlayer.pause()
-            player.pause()
+            val segment = state.recordedSegments.firstOrNull {
+                originalNanos in it.finalStartNanos until it.finalEndNanos
+            } ?: return
+            val target = previewSource.seekTargetMs(segment, originalNanos, positionMs, forceSourceSeek)
+            if (target != null && player.currentPosition != target) player.seekTo(target)
+            val sourcePlaying = segment.sourceMode == SourceRenderMode.PLAYING
+            val cameraReady = editorCameraPlayer.playbackState == Player.STATE_READY
+            val waitingForSource = sourcePlaying && player.playbackState == Player.STATE_BUFFERING
+            player.setEditorPlaying(state.isEditorPlaying && sourcePlaying && cameraReady)
+            editorCameraPlayer.setEditorPlaying(state.isEditorPlaying && !waitingForSource)
         }
-        mutableState.value = state.copy(
-            editorPositionMs = positionMs,
-            selectedClipId = located.clip.id,
-        )
+        mutableState.value = state.copy(editorPositionMs = positionMs, selectedClipId = clip.id)
     }
 
-    private fun configureFlatDualCameraPlaylist(
+    private fun Player.setEditorPlaying(playing: Boolean) {
+        if (playWhenReady != playing) playWhenReady = playing
+    }
+
+    private fun configureEditorPlaylist(
         project: ReactionProject,
         clips: List<EditClip>,
         positionMs: Long,
     ) {
+        val state = mutableState.value
+        val clockPlayer = editorClockPlayer(state)
+        val recordingUri = Uri.fromFile(File(project.cameraVideoPath ?: project.localSourcePath))
+        clockPlayer.pause()
         player.pause()
         val mediaItems = clips.map { clip ->
             MediaItem.Builder()
                 .setMediaId(clip.id)
-                .setUri(Uri.fromFile(File(project.localSourcePath)))
+                .setUri(recordingUri)
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(clip.startNanos / 1_000_000L)
@@ -987,45 +980,15 @@ class MainViewModel(application: Application, private val container: AppContaine
                 .build()
         }
         if (mediaItems.isEmpty()) {
-            player.clearMediaItems()
+            clockPlayer.clearMediaItems()
             return
         }
-        val located = TimelineEditor.locate(clips, positionMs * 1_000_000L)
-        val startIndex = located?.clipIndex ?: 0
-        val startPositionMs = located?.let {
-            (it.originalPositionNanos - it.clip.startNanos) / 1_000_000L
-        } ?: 0L
-        player.setMediaItems(mediaItems, startIndex, startPositionMs)
-        player.prepare()
-        player.volume = (project.sourceVolume * 0.7f).coerceIn(0f, 1f)
+        val located = TimelineEditor.locate(clips, positionMs * 1_000_000L) ?: return
+        val positionInClipMs = (located.originalPositionNanos - located.clip.startNanos) / 1_000_000L
+        clockPlayer.setMediaItems(mediaItems, located.clipIndex, positionInClipMs)
+        clockPlayer.prepare()
+        updateEditorPlayback(state, positionMs, located.clip, located.originalPositionNanos, forceSourceSeek = true)
     }
-
-    private fun tickFlatDualCameraEditor(state: MainUiState) {
-        val clipIndex = player.currentMediaItemIndex
-        val editedPositionNanos = TimelineEditor.editedPositionNanos(
-            clips = state.editClips,
-            clipIndex = clipIndex,
-            positionInClipNanos = player.currentPosition * 1_000_000L,
-        ) ?: return
-        val clip = state.editClips[clipIndex]
-        if (player.playbackState == Player.STATE_ENDED) {
-            mutableState.value = state.copy(
-                editorPositionMs = state.editorDurationMs,
-                selectedClipId = clip.id,
-            )
-            pauseEditorPlayback()
-            return
-        }
-        mutableState.value = state.copy(
-            editorPositionMs = (editedPositionNanos / 1_000_000L).coerceAtMost(state.editorDurationMs),
-            selectedClipId = clip.id,
-        )
-    }
-
-    private fun isFlatDualCameraProject(project: ReactionProject?): Boolean =
-        project != null &&
-            project.cameraVideoPath == null &&
-            project.microphoneAudioPath == project.localSourcePath
 
     private fun pauseEditorPlayback() {
         editorCameraPlayer.pause()
@@ -1043,8 +1006,8 @@ class MainViewModel(application: Application, private val container: AppContaine
     private fun workName(projectId: String) = "export_$projectId"
 
     private companion object {
-        const val MAX_EDITOR_DRIFT_MS = 350L
         const val TELEPROMPTER_PREFERENCES = "teleprompter_draft"
+        const val TELEPROMPTER_ENABLED = "enabled"
         const val TELEPROMPTER_SCRIPT = "script"
         const val TELEPROMPTER_SPEED = "speed"
     }

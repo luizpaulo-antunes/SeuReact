@@ -1,6 +1,6 @@
 # Seu React
 
-Aplicativo Android nativo e offline para criar reações. Um vídeo local pode ser reproduzido, pausado ou reposicionado enquanto a câmera grava o comentário. Em qualquer proporção, é possível alternar entre rosto e vídeo em tela cheia durante a gravação. React horizontal, React Reels e DualCam incluem um teleprompter de apoio que nunca é gravado no MP4. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
+Aplicativo Android nativo e offline para criar reações. Em **Criar novo react**, escolha um ou mais vídeos locais. Se escolher vários, o app prepara uma sequência na ordem devolvida pelo seletor, usando a proporção do primeiro vídeo e ajustando os demais por inteiro ao quadro. Você pode pausar ou avançar pela sequência enquanto a câmera grava o comentário. Em qualquer proporção, é possível alternar entre rosto e vídeo em tela cheia durante a gravação. React horizontal, React Reels e DualCam incluem um teleprompter de apoio que nunca é gravado no MP4. O modo DualCam independente grava simultaneamente a câmera traseira em tela cheia e a frontal em uma janela circular. Os resultados são salvos como MP4 em `Filmes/SeuReact` sem capturar a interface do aplicativo.
 
 ## Projeto
 
@@ -22,6 +22,8 @@ O MP4 bruto do CameraX contém vídeo da câmera e áudio do microfone em trilha
 
 ## Timeline
 
+Novos projetos de React exportam em Full HD (1080p) por padrão. Em **Qualidade**, selecione 720p se preferir um arquivo menor. A resolução real da câmera depende da lente e do aparelho.
+
 Todo evento armazena o tempo final relativo a `elapsedRealtimeNanos` e a posição observada da fonte. O compilador gera segmentos com dois relógios independentes:
 
 - timeline final/câmera: sempre avança;
@@ -35,7 +37,7 @@ Vídeos locais horizontais, incluindo arquivos em proporções comuns de YouTube
 
 Durante a gravação de um React, toque em **Ampliar câmera** para colocar o rosto em tela cheia e o vídeo na miniatura. Toque em **Ampliar vídeo** para voltar. Em prévias estreitas, o botão exibe apenas as duas setas. Para selecionar a lente frontal ou traseira, abra **Destaques e ajustes**. A mudança vira um evento da timeline sem pausar, buscar ou recarregar a fonte, preservando o frame comentado e sendo aplicada também na pós-edição e no MP4 exportado.
 
-O teleprompter permite colar um roteiro, escolher uma das três velocidades e pausar, retomar, reiniciar ou ajustar manualmente a posição. O mesmo rascunho é compartilhado entre React horizontal, React Reels e DualCam e permanece salvo localmente. Como o componente pertence somente à interface Compose, ele não entra na captura CameraX nem na composição Media3.
+O teleprompter começa oculto. Mostrar ou ocultar o painel guarda sua escolha para a próxima gravação, inclusive após reabrir o app. Ele permite colar um roteiro, escolher uma das três velocidades e pausar, retomar, reiniciar ou ajustar manualmente a posição. O mesmo rascunho é compartilhado entre React horizontal, React Reels e DualCam e permanece salvo localmente. Como o componente pertence somente à interface Compose, ele não entra na captura CameraX nem na composição Media3.
 
 O botão `Gravar com DualCam` abre um fluxo separado, sem vídeo de origem. Quando o aparelho expõe um par concorrente compatível, a câmera traseira ocupa o quadro e a frontal aparece em um círculo que pode ser arrastado, redimensionado e trocado com a câmera principal antes ou durante a gravação. Ao parar, a composição entra automaticamente na pós-edição como uma faixa única; nela é possível dividir, excluir trechos, gerar e estilizar legendas antes de publicar o MP4 em `Filmes/SeuReact`.
 
@@ -83,6 +85,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 | Câmera circular/arredondada | máscara correta no preview e no MP4 |
 | Zoom e apontadores | enquadramento e destaque coincidem com a gravação |
 | Descartar gravação | câmera finaliza com segurança; projeto é removido e nenhuma exportação inicia |
+| Prévia de React após finalizar | pausar a fonte, ampliar o rosto e retomar na gravação; conferir reprodução, áudio, cortes e navegação no editor |
 | Pausa de 30 segundos | fonte congelada; câmera e microfone contínuos |
 | Muitos seeks | saltos e repetições na ordem realizada |
 | Fonte sem áudio | comentário presente e sem falha na composição |
