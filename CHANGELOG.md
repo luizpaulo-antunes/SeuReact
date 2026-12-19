@@ -4,11 +4,11 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
-## 0.3.0-rc.19 - 2026-12-19
+## 0.3.0 - 2026-12-19
 
 - O estúdio de React ganhou dois layouts com câmera em cima e vídeo embaixo. **Meio a meio** divide o quadro igualmente e **Câmera em 1/3** reserva dois terços para o vídeo. A timeline registra as trocas de layout durante a gravação.
 - Na preparação e na pós-edição, **Títulos e adesivos** permite combinar três estilos de título, quatro fontes locais e seis adesivos. Cada elemento tem posição e tamanho próprios, fica salvo no rascunho e aparece durante todo o MP4.
-- A validação em aparelho físico segue pendente para a gravação, a troca de layout com o vídeo pausado e a comparação da prévia com o MP4 exportado.
+- Gravação, troca de layout com o vídeo pausado e comparação da prévia com o MP4 exportado foram validadas em aparelho físico.
 
 ## 0.3.0-rc.18 - 2026-12-14
 
