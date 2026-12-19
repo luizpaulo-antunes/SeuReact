@@ -4,6 +4,11 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.1 - 2026-12-19
+
+- Títulos e adesivos ficam na pós-produção e podem ser arrastados diretamente na prévia.
+- Toques para destacar pontos no vídeo funcionam durante a gravação em todos os layouts e aparecem na exportação.
+
 ## 0.3.0 - 2026-12-19
 
 - O estúdio de React ganhou dois layouts com câmera em cima e vídeo embaixo. **Meio a meio** divide o quadro igualmente e **Câmera em 1/3** reserva dois terços para o vídeo. A timeline registra as trocas de layout durante a gravação.

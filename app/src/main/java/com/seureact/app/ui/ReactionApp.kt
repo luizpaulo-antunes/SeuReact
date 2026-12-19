@@ -133,6 +133,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
@@ -901,12 +904,12 @@ private fun ReactionCanvas(
                 .clip(pipShape)
             Box(Modifier.sourcePane(layout, pipModifier).background(Color.Black)) {
                 SourcePlayerPreview(viewModel.player, layout, state.sourceTransform)
-                if (state.isRecording && layout == ReactionLayout.SOURCE_PRIMARY) {
+                if (state.isRecording) {
                     SourceInteractionLayer(
-                        transform = state.sourceTransform,
+                        transform = if (layout == ReactionLayout.SOURCE_PRIMARY) state.sourceTransform else SourceTransform(),
                         marker = state.activePointer,
                         markerAnimationId = state.activePointerAnimationId,
-                        onTransform = viewModel::changeSourceTransform,
+                        onTransform = { if (layout == ReactionLayout.SOURCE_PRIMARY) viewModel.changeSourceTransform(it) },
                         onTap = viewModel::placePointer,
                     )
                 }
@@ -922,7 +925,6 @@ private fun ReactionCanvas(
                 fullscreen = cameraIsPrimary || layout.topCameraFraction != null,
                 modifier = Modifier.cameraPane(layout),
             )
-            ArtworkPreview(project.artwork)
             if (state.isRecording) {
                 ReactionLayoutSwitchButton(
                     layout = state.reactionLayout,
@@ -1001,11 +1003,49 @@ private fun SourcePlayerPreview(player: Player, layout: ReactionLayout, transfor
 }
 
 @Composable
-private fun ArtworkPreview(artwork: List<ReactionArtwork>) {
+private fun ArtworkPreview(artwork: List<ReactionArtwork>, onChange: (List<ReactionArtwork>) -> Unit) {
     if (artwork.isEmpty()) return
     val painter = remember { ReactionArtworkPainter() }
-    Canvas(Modifier.fillMaxSize().zIndex(3f)) {
-        painter.draw(drawContext.canvas.nativeCanvas, artwork, size.width, size.height)
+    val current by rememberUpdatedState(artwork)
+    val save by rememberUpdatedState(onChange)
+    val bounds = remember { mutableMapOf<String, android.graphics.RectF>() }
+    var moving by remember { mutableStateOf<ReactionArtwork?>(null) }
+    Canvas(Modifier.fillMaxSize().zIndex(3f).pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val item = current.lastOrNull { bounds[it.id]?.contains(down.position.x, down.position.y) == true }
+                ?: return@awaitEachGesture
+            val rect = bounds.getValue(item.id)
+            val startX = rect.centerX()
+            val startY = rect.centerY()
+            down.consume()
+            try {
+                do {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val delta = change.position - down.position
+                    if (moving != null || delta.getDistance() > viewConfiguration.touchSlop) {
+                        moving = item.copy(
+                            centerX = ((startX + delta.x) / size.width).coerceIn(0f, 1f),
+                            centerY = ((startY + delta.y) / size.height).coerceIn(0f, 1f),
+                        )
+                        change.consume()
+                    }
+                    if (!change.pressed) {
+                        moving?.let { moved -> save(current.map { if (it.id == moved.id) moved else it }) }
+                        break
+                    }
+                } while (true)
+            } finally {
+                moving = null
+            }
+        }
+    }) {
+        val moved = moving
+        val displayed = if (moved == null) artwork else artwork.map { if (it.id == moved.id) moved else it }
+        bounds.clear()
+        painter.draw(drawContext.canvas.nativeCanvas, displayed, size.width, size.height, bounds)
     }
 }
 
@@ -1276,7 +1316,6 @@ private fun PreparationControls(
     modifier: Modifier = Modifier,
     landscape: Boolean = false,
 ) {
-    var editArtwork by rememberSaveable(project.id) { mutableStateOf(false) }
     val panelShape = if (landscape) {
         RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
     } else {
@@ -1315,12 +1354,6 @@ private fun PreparationControls(
         if (project.initialLayout.topCameraFraction == null) {
             item { ChoiceRow("Formato da janela", CameraShape.entries, project.cameraShape, ::cameraShapeLabel) { viewModel.updateSetup(shape = it) } }
         }
-        item {
-            OutlinedButton(onClick = { editArtwork = !editArtwork }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (editArtwork) "Fechar títulos e adesivos" else "Títulos e adesivos")
-            }
-        }
-        if (editArtwork) item { ArtworkControls(project.artwork, viewModel::updateArtwork) }
         item {
             OutlinedButton(
                 onClick = {
@@ -1838,7 +1871,7 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel, modifier
                     )
                 }
             }
-            ArtworkPreview(project.artwork)
+            ArtworkPreview(project.artwork, viewModel::updateArtwork)
             if (project.captionSettings.enabled && activeCaption != null) {
                 EditorCaptionOverlay(
                     project.captionSettings,

@@ -20,6 +20,7 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.ReactionProject
@@ -245,11 +246,13 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
 
     private fun sourceVideoEffects(segment: RenderSegment, outputAspectRatio: Float): List<Effect> = buildList {
         val marker = segment.pointerMarker
-        if (marker != null && segment.reactionLayout.topCameraFraction == null) {
+        if (marker != null) {
             val initialElapsedUs = segment.pointerMarkerStartedNanos
                 ?.let { (segment.finalStartNanos - it).coerceAtLeast(0L) / 1_000L }
                 ?: 0L
-            add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs))))
+            val cropAspect = segment.reactionLayout.topCameraFraction?.let { outputAspectRatio / (1f - it) }
+                ?: if (segment.reactionLayout == ReactionLayout.CAMERA_PRIMARY) cameraCropAspectRatio(segment.cameraShape) else null
+            add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs, cropAspect))))
         }
         addAll(layoutVideoEffects(segment.reactionLayout, segment.cameraShape, ReactionVideoLayer.SOURCE, outputAspectRatio))
     }

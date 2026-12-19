@@ -1,5 +1,6 @@
 package com.seureact.app.media
 
+import android.graphics.RectF
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -28,6 +29,7 @@ class ReactionArtworkPainter {
         artwork: List<ReactionArtwork>,
         width: Float = canvas.width.toFloat(),
         height: Float = canvas.height.toFloat(),
+        bounds: MutableMap<String, RectF>? = null,
     ) {
         if (artwork.isEmpty() || width <= 0f || height <= 0f) return
         // Lay out on the same grid in the editor and at both export resolutions. Native text
@@ -40,27 +42,30 @@ class ReactionArtworkPainter {
             scale(pixelScale, pixelScale)
             for (item in artwork) {
                 val size = item.scale.coerceIn(ReactionArtwork.MIN_SCALE, ReactionArtwork.MAX_SCALE)
-                when (item.kind) {
+                val rect = when (item.kind) {
                     ArtworkKind.TITLE -> drawTitle(this, item, frameWidth, frameHeight, size)
                     ArtworkKind.STICKER -> drawSticker(this, item, frameWidth, frameHeight, size)
                 }
+                if (bounds != null && rect != null) bounds[item.id] = RectF(rect.left * pixelScale, rect.top * pixelScale, rect.right * pixelScale, rect.bottom * pixelScale)
             }
         }
     }
 
-    private fun drawSticker(canvas: Canvas, item: ReactionArtwork, width: Float, height: Float, size: Float) {
+    private fun drawSticker(canvas: Canvas, item: ReactionArtwork, width: Float, height: Float, size: Float): RectF? {
         val glyph = item.sticker.glyph
         stickerPaint.textSize = 112f * size
         val glyphWidth = stickerPaint.measureText(glyph)
         val metrics = stickerPaint.fontMetrics
         val x = frameCenter(item.centerX, width, glyphWidth)
         val y = frameCenter(item.centerY, height, metrics.bottom - metrics.top)
+        val halfHeight = (metrics.bottom - metrics.top) / 2f
         canvas.drawText(glyph, x, y - (metrics.bottom + metrics.top) / 2f, stickerPaint)
+        return RectF(x - glyphWidth / 2f, y - halfHeight, x + glyphWidth / 2f, y + halfHeight)
     }
 
-    private fun drawTitle(canvas: Canvas, item: ReactionArtwork, width: Float, height: Float, size: Float) {
+    private fun drawTitle(canvas: Canvas, item: ReactionArtwork, width: Float, height: Float, size: Float): RectF? {
         val raw = item.text.trim()
-        if (raw.isEmpty()) return
+        if (raw.isEmpty()) return null
         val headline = item.style == ArtworkStyle.HEADLINE
         val text = if (item.style == ArtworkStyle.IMPACT) raw.uppercase(Locale.ROOT) else raw
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -116,6 +121,7 @@ class ReactionArtworkPainter {
             layout.draw(this)
             if (item.style == ArtworkStyle.IMPACT) drawAccent(this, layout, textPaint, text)
         }
+        return RectF(left, top, left + outerWidth * fit, top + outerHeight * fit)
     }
 
     private fun drawAccent(canvas: Canvas, layout: StaticLayout, paint: TextPaint, text: String) {
