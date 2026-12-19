@@ -62,6 +62,8 @@ fun ReactionProject.toEntity() = ProjectEntity(
     captionBackgroundColor = captionSettings.backgroundColorArgb,
     captionTextScale = captionSettings.textScale,
     captionVerticalPosition = captionSettings.verticalPosition,
+    initialLayout = initialLayout.name,
+    artworkJson = encodeArtwork(artwork),
 )
 
 fun ProjectEntity.toDomain() = ReactionProject(
@@ -70,6 +72,8 @@ fun ProjectEntity.toDomain() = ReactionProject(
     localSourcePath = localSourcePath,
     metadata = SourceMetadata(sourceName, sourceDurationMs, sourceWidth, sourceHeight, sourceHasAudio, sourceMimeType),
     status = ProjectStatus.valueOf(status),
+    initialLayout = ReactionLayout.valueOf(initialLayout),
+    artwork = decodeArtwork(artworkJson),
     outputAspect = OutputAspect.valueOf(outputAspect),
     outputResolution = OutputResolution.valueOf(outputResolution),
     cameraFacing = CameraFacing.valueOf(cameraFacing),
@@ -145,6 +149,7 @@ fun TimelineEvent.toEntity(projectId: String): TimelineEventEntity = when (this)
         centerX = cameraTransform.centerX, centerY = cameraTransform.centerY,
         width = cameraTransform.width, height = cameraTransform.height,
         mirrored = cameraTransform.mirrored, cameraShape = cameraShape.name, cameraFacing = cameraFacing.name,
+        stringValue = reactionLayout.name,
     )
     is TimelineEvent.SourcePlay -> base(projectId, "SOURCE_PLAY")
     is TimelineEvent.SourcePause -> base(projectId, "SOURCE_PAUSE")
@@ -198,6 +203,7 @@ fun TimelineEventEntity.toDomain(): TimelineEvent = when (type) {
         finalTimeNanos, sourcePositionMs, booleanValue ?: true, floatValue ?: 1f,
         secondaryFloatValue ?: 1f, transform(), CameraShape.valueOf(cameraShape!!),
         CameraFacing.valueOf(cameraFacing!!),
+        reactionLayout = ReactionLayout.valueOf(stringValue ?: ReactionLayout.SOURCE_PRIMARY.name),
     )
     "SOURCE_PLAY" -> TimelineEvent.SourcePlay(finalTimeNanos, sourcePositionMs)
     "SOURCE_PAUSE" -> TimelineEvent.SourcePause(finalTimeNanos, sourcePositionMs)

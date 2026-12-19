@@ -28,6 +28,7 @@ import com.seureact.app.domain.model.PointerMarker
 import com.seureact.app.domain.model.PointerStyle
 import com.seureact.app.domain.model.ProjectStatus
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ReactionArtwork
 import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.TimelineEvent
 import com.seureact.app.domain.model.SourceTransform
@@ -137,7 +138,7 @@ class MainViewModel(application: Application, private val container: AppContaine
                 }
                 repository.createProject(project)
                 loadInPlayer(project)
-                mutableState.value = MainUiState(screen = AppScreen.STUDIO, project = project)
+                mutableState.value = MainUiState(screen = AppScreen.STUDIO, project = project, reactionLayout = project.initialLayout)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -161,6 +162,7 @@ class MainViewModel(application: Application, private val container: AppContaine
         mutableState.value = mutableState.value.copy(
             screen = destination,
             project = project,
+            reactionLayout = project.initialLayout,
             exportProgress = project.exportProgress,
             message = project.lastError,
         )
@@ -269,6 +271,14 @@ class MainViewModel(application: Application, private val container: AppContaine
         viewModelScope.launch { repository.updateProject(updated) }
     }
 
+    fun updateArtwork(artwork: List<ReactionArtwork>) {
+        val state = mutableState.value
+        val project = state.project ?: return
+        val updated = project.copy(artwork = artwork, updatedAtEpochMs = System.currentTimeMillis())
+        mutableState.value = state.copy(project = updated)
+        viewModelScope.launch { repository.updateProject(updated) }
+    }
+
     fun setCameraFacing(facing: CameraFacing) {
         val project = mutableState.value.project ?: return
         val updated = project.copy(
@@ -316,13 +326,14 @@ class MainViewModel(application: Application, private val container: AppContaine
                         cameraShape = updated.cameraShape,
                         cameraFacing = updated.cameraFacing,
                         sourceTransform = mutableState.value.sourceTransform,
+                        reactionLayout = updated.initialLayout,
                     ))
                     mutableState.value = mutableState.value.copy(
                         project = updated,
                         isRecording = true,
                         isSwitchingCamera = false,
                         isPlaying = true,
-                        reactionLayout = ReactionLayout.SOURCE_PRIMARY,
+                        reactionLayout = updated.initialLayout,
                         activePointer = null,
                         message = null,
                     )
@@ -404,15 +415,18 @@ class MainViewModel(application: Application, private val container: AppContaine
         persist(event)
     }
 
-    fun toggleReactionLayout() {
+    fun selectReactionLayout(layout: ReactionLayout) {
         val state = mutableState.value
-        if (!state.isRecording) return
-        val sessionClock = clock ?: return
-        val layout = if (state.reactionLayout == ReactionLayout.SOURCE_PRIMARY) {
-            ReactionLayout.CAMERA_PRIMARY
-        } else {
-            ReactionLayout.SOURCE_PRIMARY
+        val project = state.project ?: return
+        if (state.isFinalizing || state.reactionLayout == layout) return
+        if (!state.isRecording) {
+            if (activeRecordingProjectId != null) return
+            val updated = project.copy(initialLayout = layout, updatedAtEpochMs = System.currentTimeMillis())
+            mutableState.value = state.copy(project = updated, reactionLayout = layout)
+            viewModelScope.launch { repository.updateProject(updated) }
+            return
         }
+        val sessionClock = clock ?: return
         val eventTimeNanos = sessionClock.elapsedNanos()
         val sourcePositionMs = player.currentPosition
         mutableState.value = state.copy(
@@ -789,6 +803,7 @@ class MainViewModel(application: Application, private val container: AppContaine
             mutableState.value = mutableState.value.copy(
                 project = updated,
                 isRecording = false,
+                reactionLayout = updated?.initialLayout ?: ReactionLayout.SOURCE_PRIMARY,
                 isSwitchingCamera = false,
                 isFinalizing = false,
                 isDiscarding = false,

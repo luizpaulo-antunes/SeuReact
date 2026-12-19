@@ -6,6 +6,8 @@ import com.seureact.app.domain.model.CameraTransform
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.ReactionProject
+import com.seureact.app.domain.model.ArtworkKind
+import com.seureact.app.domain.model.ReactionArtwork
 import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceMetadata
 import com.seureact.app.domain.model.SourceTransform
@@ -16,6 +18,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FlatVideoExportPolicyTest {
+    @Test
+    fun `stickers alone require rendering even when captions are off`() {
+        val project = project().copy(artwork = listOf(ReactionArtwork(kind = ArtworkKind.STICKER)))
+
+        assertFalse(FlatVideoExportPolicy.canReuseOriginal(project, listOf(segment()), emptyList()))
+    }
+
     @Test
     fun `untouched dual camera project reuses camera mp4`() {
         assertTrue(FlatVideoExportPolicy.canReuseOriginal(project(), listOf(segment()), emptyList()))

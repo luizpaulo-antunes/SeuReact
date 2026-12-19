@@ -43,6 +43,8 @@ data class ProjectEntity(
     @ColumnInfo(defaultValue = "-1291845632") val captionBackgroundColor: Int,
     @ColumnInfo(defaultValue = "1.0") val captionTextScale: Float,
     @ColumnInfo(defaultValue = "0.82") val captionVerticalPosition: Float,
+    @ColumnInfo(defaultValue = "'SOURCE_PRIMARY'") val initialLayout: String,
+    @ColumnInfo(defaultValue = "'[]'") val artworkJson: String,
 )
 
 @Entity(

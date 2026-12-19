@@ -24,9 +24,10 @@ object CameraOverlayGeometry {
     fun centerCropScale(
         inputAspectRatio: Float,
         shape: CameraShape,
-    ): NormalizedCropScale {
+    ): NormalizedCropScale = centerCropScale(inputAspectRatio, physicalAspectRatio(shape))
+
+    fun centerCropScale(inputAspectRatio: Float, targetAspectRatio: Float): NormalizedCropScale {
         val safeInputAspectRatio = inputAspectRatio.coerceAtLeast(0.0001f)
-        val targetAspectRatio = physicalAspectRatio(shape)
         return if (safeInputAspectRatio > targetAspectRatio) {
             NormalizedCropScale(targetAspectRatio / safeInputAspectRatio, 1f)
         } else {

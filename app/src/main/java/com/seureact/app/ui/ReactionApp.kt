@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -119,6 +120,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,6 +154,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.common.util.UnstableApi
@@ -176,6 +179,8 @@ import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
+import com.seureact.app.domain.model.ReactionArtwork
+import com.seureact.app.media.ReactionArtworkPainter
 import com.seureact.app.media.PointerMarkerPainter
 import java.io.File
 import kotlin.math.roundToInt
@@ -867,7 +872,8 @@ private fun ReactionCanvas(
 ) {
     val outputAspectRatio = CameraOverlayGeometry.outputAspectRatio(project)
     val usesLandscapeCanvas = CameraOverlayGeometry.usesLandscapeCanvas(project)
-    val cameraIsPrimary = state.reactionLayout == ReactionLayout.CAMERA_PRIMARY
+    val layout = state.reactionLayout
+    val cameraIsPrimary = layout == ReactionLayout.CAMERA_PRIMARY
     BoxWithConstraints(
         modifier = modifier.background(Color.Black),
         contentAlignment = Alignment.Center,
@@ -886,51 +892,16 @@ private fun ReactionCanvas(
             val pipWidth = canvasWidth * pipSize.width
             val pipHeight = canvasHeight * pipSize.height
             val pipShape = cameraClipShape(project.cameraShape)
-            val sourceModifier = if (cameraIsPrimary) {
-                Modifier
-                    .offset(
-                        x = canvasWidth * project.cameraTransform.centerX - pipWidth / 2,
-                        y = canvasHeight * project.cameraTransform.centerY - pipHeight / 2,
-                    )
-                    .size(pipWidth, pipHeight)
-                    .clip(pipShape)
-                    .zIndex(2f)
-            } else {
-                Modifier.fillMaxSize().zIndex(0f)
-            }
-            Box(sourceModifier.background(Color.Black)) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = if (cameraIsPrimary) 1f else state.sourceTransform.scale
-                        scaleY = if (cameraIsPrimary) 1f else state.sourceTransform.scale
-                        transformOrigin = if (cameraIsPrimary) {
-                            TransformOrigin.Center
-                        } else {
-                            TransformOrigin(state.sourceTransform.focusX, state.sourceTransform.focusY)
-                        }
-                    },
-                    factory = {
-                        texturePlayerView(it).apply {
-                            player = viewModel.player
-                            useController = false
-                            resizeMode = if (cameraIsPrimary) {
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            } else {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                            setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        }
-                    },
-                    update = {
-                        it.player = viewModel.player
-                        it.resizeMode = if (cameraIsPrimary) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        } else {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                    },
+            val pipModifier = Modifier
+                .offset(
+                    x = canvasWidth * project.cameraTransform.centerX - pipWidth / 2,
+                    y = canvasHeight * project.cameraTransform.centerY - pipHeight / 2,
                 )
-                if (state.isRecording && !cameraIsPrimary) {
+                .size(pipWidth, pipHeight)
+                .clip(pipShape)
+            Box(Modifier.sourcePane(layout, pipModifier).background(Color.Black)) {
+                SourcePlayerPreview(viewModel.player, layout, state.sourceTransform)
+                if (state.isRecording && layout == ReactionLayout.SOURCE_PRIMARY) {
                     SourceInteractionLayer(
                         transform = state.sourceTransform,
                         marker = state.activePointer,
@@ -948,14 +919,15 @@ private fun ReactionCanvas(
                 capturePermissionsGranted = capturePermissionsGranted,
                 onTransform = viewModel::changeTransform,
                 onFacingResolved = viewModel::setCameraFacing,
-                fullscreen = cameraIsPrimary,
-                modifier = Modifier.zIndex(if (cameraIsPrimary) 0f else 2f),
+                fullscreen = cameraIsPrimary || layout.topCameraFraction != null,
+                modifier = Modifier.cameraPane(layout),
             )
+            ArtworkPreview(project.artwork)
             if (state.isRecording) {
                 ReactionLayoutSwitchButton(
                     layout = state.reactionLayout,
                     showLabel = canvasWidth >= 240.dp,
-                    onClick = viewModel::toggleReactionLayout,
+                    onSelect = viewModel::selectReactionLayout,
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).zIndex(4f),
                 )
                 TeleprompterButton(
@@ -987,6 +959,56 @@ private fun ReactionCanvas(
     }
 }
 
+private fun Modifier.sourcePane(layout: ReactionLayout, pip: Modifier): Modifier {
+    val fraction = layout.topCameraFraction
+    return when {
+        fraction != null -> fillMaxSize().wrapContentHeight(Alignment.Bottom).fillMaxHeight(1f - fraction).clipToBounds()
+        layout == ReactionLayout.CAMERA_PRIMARY -> then(pip).zIndex(2f)
+        else -> fillMaxSize()
+    }
+}
+
+private fun Modifier.cameraPane(layout: ReactionLayout, pip: Modifier = Modifier.fillMaxSize()): Modifier {
+    val fraction = layout.topCameraFraction
+    return when {
+        fraction != null -> fillMaxWidth().fillMaxHeight(fraction).clipToBounds()
+        layout == ReactionLayout.CAMERA_PRIMARY -> fillMaxSize()
+        else -> then(pip).zIndex(2f)
+    }
+}
+
+@Composable
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private fun SourcePlayerPreview(player: Player, layout: ReactionLayout, transform: SourceTransform) {
+    val sourceIsPrimary = layout == ReactionLayout.SOURCE_PRIMARY
+    AndroidView(
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            scaleX = if (sourceIsPrimary) transform.scale else 1f
+            scaleY = scaleX
+            transformOrigin = if (sourceIsPrimary) TransformOrigin(transform.focusX, transform.focusY) else TransformOrigin.Center
+        },
+        factory = {
+            texturePlayerView(it).apply {
+                useController = false
+                setShutterBackgroundColor(android.graphics.Color.BLACK)
+            }
+        },
+        update = {
+            it.player = player
+            it.resizeMode = if (sourceIsPrimary) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        },
+    )
+}
+
+@Composable
+private fun ArtworkPreview(artwork: List<ReactionArtwork>) {
+    if (artwork.isEmpty()) return
+    val painter = remember { ReactionArtworkPainter() }
+    Canvas(Modifier.fillMaxSize().zIndex(3f)) {
+        painter.draw(drawContext.canvas.nativeCanvas, artwork, size.width, size.height)
+    }
+}
+
 private fun texturePlayerView(context: android.content.Context): PlayerView {
     val parent = android.widget.FrameLayout(context)
     return LayoutInflater.from(context).inflate(R.layout.view_texture_player, parent, false) as PlayerView
@@ -1002,20 +1024,22 @@ private fun cameraClipShape(shape: CameraShape): Shape = when (shape) {
 private fun ReactionLayoutSwitchButton(
     layout: ReactionLayout,
     showLabel: Boolean,
-    onClick: () -> Unit,
+    onSelect: (ReactionLayout) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val cameraIsPrimary = layout == ReactionLayout.CAMERA_PRIMARY
-    val action = if (cameraIsPrimary) "Ampliar vídeo" else "Ampliar câmera"
+    val (next, action) = when (layout) {
+        ReactionLayout.SOURCE_PRIMARY -> ReactionLayout.CAMERA_PRIMARY to "Ampliar câmera"
+        ReactionLayout.CAMERA_PRIMARY -> ReactionLayout.SOURCE_PRIMARY to "Ampliar vídeo"
+        ReactionLayout.CAMERA_TOP_HALF -> ReactionLayout.CAMERA_TOP_THIRD to "Reduzir câmera"
+        ReactionLayout.CAMERA_TOP_THIRD -> ReactionLayout.CAMERA_TOP_HALF to "Ampliar câmera"
+    }
     Button(
         onClick = {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            onClick()
+            onSelect(next)
         },
-        modifier = modifier.heightIn(min = 52.dp).semantics {
-            stateDescription = if (cameraIsPrimary) "Câmera em tela cheia" else "Vídeo em tela cheia"
-        },
+        modifier = modifier.heightIn(min = 52.dp).semantics { stateDescription = layout.displayName },
         colors = ButtonDefaults.filledTonalButtonColors(),
         contentPadding = PaddingValues(horizontal = 14.dp),
     ) {
@@ -1252,6 +1276,7 @@ private fun PreparationControls(
     modifier: Modifier = Modifier,
     landscape: Boolean = false,
 ) {
+    var editArtwork by rememberSaveable(project.id) { mutableStateOf(false) }
     val panelShape = if (landscape) {
         RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
     } else {
@@ -1267,10 +1292,11 @@ private fun PreparationControls(
                 Column(Modifier.weight(1f)) {
                     Text("Monte seu enquadramento", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (landscape) {
-                            "Modo paisagem: arraste ou redimensione a câmera sobre o vídeo"
-                        } else {
-                            "Arraste ou redimensione a câmera antes de começar"
+                        when (project.initialLayout) {
+                            ReactionLayout.CAMERA_TOP_HALF -> "A câmera fica na metade de cima e o vídeo na metade de baixo."
+                            ReactionLayout.CAMERA_TOP_THIRD -> "A câmera fica no terço superior e o vídeo ocupa o restante."
+                            ReactionLayout.CAMERA_PRIMARY -> "A câmera preenche o quadro e o vídeo aparece na janela."
+                            ReactionLayout.SOURCE_PRIMARY -> "Arraste ou redimensione a câmera sobre o vídeo."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1285,7 +1311,16 @@ private fun PreparationControls(
                 }
             }
         }
-        item { ChoiceRow("Formato da câmera", CameraShape.entries, project.cameraShape, ::cameraShapeLabel) { viewModel.updateSetup(shape = it) } }
+        item { ReactionLayoutControls(project.initialLayout, viewModel::selectReactionLayout) }
+        if (project.initialLayout.topCameraFraction == null) {
+            item { ChoiceRow("Formato da janela", CameraShape.entries, project.cameraShape, ::cameraShapeLabel) { viewModel.updateSetup(shape = it) } }
+        }
+        item {
+            OutlinedButton(onClick = { editArtwork = !editArtwork }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (editArtwork) "Fechar títulos e adesivos" else "Títulos e adesivos")
+            }
+        }
+        if (editArtwork) item { ArtworkControls(project.artwork, viewModel::updateArtwork) }
         item {
             OutlinedButton(
                 onClick = {
@@ -1431,7 +1466,9 @@ private fun RecordingControls(
         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     }
     Column(
-        modifier.verticalScroll(rememberScrollState()).background(
+        modifier.then(
+            if (landscape || !toolsExpanded) Modifier else Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.48f),
+        ).verticalScroll(rememberScrollState()).background(
             MaterialTheme.colorScheme.surfaceContainer,
             panelShape,
         ).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1492,38 +1529,41 @@ private fun RecordingControls(
                         else -> "Usar câmera frontal"
                     })
                 }
-                Text("Marcador ao tocar no vídeo", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PointerStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = state.pointerStyle == style,
-                            onClick = { viewModel.setPointerStyle(style) },
-                            label = { Text(pointerStyleLabel(style)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = when (style) {
-                                        PointerStyle.FINGER -> Icons.Default.TouchApp
-                                        PointerStyle.ARROW -> Icons.Default.NorthEast
-                                        PointerStyle.MOUSE -> Icons.Default.AdsClick
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            },
-                        )
+                ReactionLayoutControls(state.reactionLayout, viewModel::selectReactionLayout)
+                if (state.reactionLayout == ReactionLayout.SOURCE_PRIMARY) {
+                    Text("Marcador ao tocar no vídeo", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PointerStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = state.pointerStyle == style,
+                                onClick = { viewModel.setPointerStyle(style) },
+                                label = { Text(pointerStyleLabel(style)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (style) {
+                                            PointerStyle.FINGER -> Icons.Default.TouchApp
+                                            PointerStyle.ARROW -> Icons.Default.NorthEast
+                                            PointerStyle.MOUSE -> Icons.Default.AdsClick
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                            )
+                        }
                     }
-                }
-                Row(Modifier.height(42.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ZoomOutMap, "Zoom", Modifier.size(18.dp))
-                    Slider(
-                        value = state.sourceTransform.scale,
-                        onValueChange = { viewModel.changeSourceTransform(state.sourceTransform.copy(scale = it)) },
-                        valueRange = 1f..4f,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(String.format(java.util.Locale.getDefault(), "%.1fx", state.sourceTransform.scale))
-                    TextButton(enabled = state.sourceTransform.scale > 1f, onClick = viewModel::resetSourceZoom) {
-                        Text("Resetar")
+                    Row(Modifier.height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ZoomOutMap, "Zoom", Modifier.size(18.dp))
+                        Slider(
+                            value = state.sourceTransform.scale,
+                            onValueChange = { viewModel.changeSourceTransform(state.sourceTransform.copy(scale = it)) },
+                            valueRange = 1f..4f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(String.format(java.util.Locale.getDefault(), "%.1fx", state.sourceTransform.scale))
+                        TextButton(enabled = state.sourceTransform.scale > 1f, onClick = viewModel::resetSourceZoom) {
+                            Text("Resetar")
+                        }
                     }
                 }
                 Row(Modifier.height(42.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1603,12 +1643,12 @@ private enum class CaptionColorOption(val label: String, val argb: Int) {
     }
 }
 
-private enum class EditorPanel { TIMELINE, CAPTIONS }
+private enum class EditorPanel(val label: String) { TIMELINE("Cortes"), CAPTIONS("Legendas"), ARTWORK("Títulos e adesivos") }
 
 @Composable
 private fun PostEditorScreen(state: MainUiState, viewModel: MainViewModel) {
     val project = state.project ?: return
-    var panel by remember { mutableStateOf(EditorPanel.TIMELINE) }
+    var panel by rememberSaveable(project.id) { mutableStateOf(EditorPanel.TIMELINE) }
     LaunchedEffect(state.isEditorPlaying) {
         while (state.isEditorPlaying) {
             viewModel.tickEditor()
@@ -1663,73 +1703,74 @@ private fun PostEditorScreen(state: MainUiState, viewModel: MainViewModel) {
             }
         },
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { EditorPreview(state, viewModel) }
-            item { EditorTransport(state, viewModel) }
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = panel == EditorPanel.TIMELINE,
-                        onClick = { panel = EditorPanel.TIMELINE },
-                        label = { Text("Cortes") },
-                        leadingIcon = { Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChip(
-                        selected = panel == EditorPanel.CAPTIONS,
-                        onClick = { panel = EditorPanel.CAPTIONS },
-                        label = { Text("Legendas") },
-                        leadingIcon = { Icon(Icons.Default.ClosedCaption, null, Modifier.size(18.dp)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            if (panel == EditorPanel.TIMELINE) {
-                item { EditTimeline(state, viewModel) }
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
-                                onClick = viewModel::splitAtPlayhead,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            ) {
-                                Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Dividir")
-                            }
-                            OutlinedButton(
-                                onClick = viewModel::deleteSelectedClip,
-                                enabled = state.editClips.size > 1 && state.selectedClipId != null,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Excluir trecho")
-                            }
-                        }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val previewHeight = (maxHeight * 0.42f).coerceAtMost(440.dp)
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                EditorPreview(state, viewModel, Modifier.heightIn(max = previewHeight).padding(top = 8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    EditorPanel.entries.forEach { option ->
+                        FilterChip(
+                            selected = panel == option,
+                            onClick = { panel = option },
+                            label = { Text(option.label) },
+                        )
                     }
                 }
-                item {
-                    Text(
-                        "Divida no cursor e exclua apenas o trecho selecionado. Os arquivos originais permanecem intactos.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                item { CaptionControls(state, project, viewModel) }
-                lazyItems(state.captionCues, key = CaptionCue::id) { cue ->
-                    CaptionCueEditor(cue, viewModel)
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { EditorTransport(state, viewModel) }
+                    if (panel == EditorPanel.TIMELINE) {
+                        item { EditTimeline(state, viewModel) }
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(18.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = viewModel::splitAtPlayhead,
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.ContentCut, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Dividir")
+                                    }
+                                    OutlinedButton(
+                                        onClick = viewModel::deleteSelectedClip,
+                                        enabled = state.editClips.size > 1 && state.selectedClipId != null,
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Excluir trecho")
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Text(
+                                "Divida no cursor e exclua apenas o trecho selecionado. Os arquivos originais permanecem intactos.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else if (panel == EditorPanel.ARTWORK) {
+                        item { ArtworkControls(project.artwork, viewModel::updateArtwork) }
+                    } else {
+                        item { CaptionControls(state, project, viewModel) }
+                        lazyItems(state.captionCues, key = CaptionCue::id) { cue ->
+                            CaptionCueEditor(cue, viewModel)
+                        }
+                    }
                 }
             }
         }
@@ -1738,7 +1779,7 @@ private fun PostEditorScreen(state: MainUiState, viewModel: MainViewModel) {
 
 @Composable
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
+private fun EditorPreview(state: MainUiState, viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val project = state.project ?: return
     val located = TimelineEditor.locate(state.editClips, state.editorPositionMs * 1_000_000L)
     val originalNanos = located?.originalPositionNanos ?: 0L
@@ -1747,13 +1788,13 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
     val transform = segment?.cameraTransform ?: project.cameraTransform
     val shape = segment?.cameraShape ?: project.cameraShape
     val sourceTransform = segment?.sourceTransform ?: SourceTransform()
-    val cameraIsPrimary = segment?.reactionLayout == ReactionLayout.CAMERA_PRIMARY
+    val layout = segment?.reactionLayout ?: project.initialLayout
     val activeCaption = state.captionCues.firstOrNull {
         originalNanos / 1_000_000L in it.startMs until it.endMs
     }
     val outputAspectRatio = CameraOverlayGeometry.outputAspectRatio(project)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 440.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         val availableAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else outputAspectRatio
@@ -1774,40 +1815,11 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
         Box(
             Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black),
         ) {
-            Box(if (cameraIsPrimary) pipModifier.zIndex(2f) else Modifier.fillMaxSize().zIndex(0f)) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = if (cameraIsPrimary) 1f else sourceTransform.scale
-                        scaleY = if (cameraIsPrimary) 1f else sourceTransform.scale
-                        transformOrigin = if (cameraIsPrimary) {
-                            TransformOrigin.Center
-                        } else {
-                            TransformOrigin(sourceTransform.focusX, sourceTransform.focusY)
-                        }
-                    },
-                    factory = {
-                        texturePlayerView(it).apply {
-                            player = viewModel.player
-                            useController = false
-                            resizeMode = if (cameraIsPrimary) {
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            } else {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                        }
-                    },
-                    update = {
-                        it.player = viewModel.player
-                        it.resizeMode = if (cameraIsPrimary) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        } else {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                    },
-                )
+            Box(Modifier.sourcePane(layout, pipModifier)) {
+                SourcePlayerPreview(viewModel.player, layout, sourceTransform)
             }
             if (project.cameraVideoPath != null) {
-                Box(if (cameraIsPrimary) Modifier.fillMaxSize().zIndex(0f) else pipModifier.zIndex(2f)) {
+                Box(Modifier.cameraPane(layout, pipModifier)) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             scaleX = if (transform.mirrored) -1f else 1f
@@ -1826,6 +1838,7 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel) {
                     )
                 }
             }
+            ArtworkPreview(project.artwork)
             if (project.captionSettings.enabled && activeCaption != null) {
                 EditorCaptionOverlay(
                     project.captionSettings,

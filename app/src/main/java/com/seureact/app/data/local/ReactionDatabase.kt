@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProjectEntity::class, TimelineEventEntity::class, CaptionCueEntity::class, EditClipEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class ReactionDatabase : RoomDatabase() {
@@ -20,7 +20,14 @@ abstract class ReactionDatabase : RoomDatabase() {
             context.applicationContext,
             ReactionDatabase::class.java,
             "reactions.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN initialLayout TEXT NOT NULL DEFAULT 'SOURCE_PRIMARY'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN artworkJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

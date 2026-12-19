@@ -140,6 +140,39 @@ class ReactionVideoCompositorSettingsTest {
         assertEquals(expectedBackgroundScale.y, backgroundAfter.scaleY, 0.0001f)
     }
 
+    @Test
+    fun `stacked layout switches keep panels flush and mirror only the front camera`() {
+        val project = ReactionProject(
+            sourceUri = "content://source",
+            localSourcePath = "/source.mp4",
+            metadata = SourceMetadata("landscape.mp4", 2_000, 1920, 1080, true, "video/mp4"),
+            outputAspect = OutputAspect.PORTRAIT_9_16,
+        )
+        val segments = listOf(
+            segment(0, 1_000, ReactionLayout.CAMERA_TOP_HALF),
+            segment(1_000, 2_000, ReactionLayout.CAMERA_TOP_THIRD)
+                .copy(cameraFacing = CameraFacing.BACK, cameraTransform = CameraTransform(mirrored = false)),
+        )
+        val cameraSize = Size(720, 1280)
+        val sourceSize = Size(1920, 1080)
+        val settings = ReactionVideoCompositorSettings(project, segments, sourceSize, cameraSize)
+
+        for ((timeUs, splitY) in listOf(0L to 960f, 1_000_000L to 640f)) {
+            val camera = settings.overlayLayoutAt(0, timeUs)
+            val source = settings.overlayLayoutAt(1, timeUs)
+            val background = settings.overlayLayoutAt(2, timeUs)
+            assertEquals(0f, background.alpha, 0f)
+            assertEquals(1f, camera.alpha, 0f)
+            assertEquals(1f, source.alpha, 0f)
+            assertEquals(if (timeUs == 0L) -1080f else 1080f, camera.scaleX * cameraSize.width, 0.001f)
+            assertEquals(1080f, source.scaleX * sourceSize.width, 0.001f)
+            assertEquals(splitY, camera.scaleY * cameraSize.height, 0.001f)
+            assertEquals(1920f - splitY, source.scaleY * sourceSize.height, 0.001f)
+            assertEquals(splitY / 2f, (1f - camera.backgroundAnchorY) * 960f, 0.001f)
+            assertEquals((1920f + splitY) / 2f, (1f - source.backgroundAnchorY) * 960f, 0.001f)
+        }
+    }
+
     private fun segment(startMs: Long, endMs: Long, layout: ReactionLayout) = RenderSegment(
         finalStartNanos = startMs * 1_000_000L,
         finalEndNanos = endMs * 1_000_000L,

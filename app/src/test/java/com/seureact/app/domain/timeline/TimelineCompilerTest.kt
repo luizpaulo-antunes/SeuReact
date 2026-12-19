@@ -137,6 +137,22 @@ class TimelineCompilerTest {
     }
 
     @Test
+    fun `stacked layout from preparation survives a pause and changes at the recorded boundary`() {
+        val segments = compiler.compile(listOf(
+            start().copy(reactionLayout = ReactionLayout.CAMERA_TOP_THIRD),
+            TimelineEvent.SourcePause(ms(1_000), 1_000),
+            TimelineEvent.ReactionLayoutChanged(ms(2_000), 1_000, ReactionLayout.CAMERA_TOP_HALF),
+            finish(3_000, 1_000),
+        ))
+        assertEquals(
+            listOf(ReactionLayout.CAMERA_TOP_THIRD, ReactionLayout.CAMERA_TOP_THIRD, ReactionLayout.CAMERA_TOP_HALF),
+            segments.map { it.reactionLayout },
+        )
+        assertEquals(SourceRenderMode.FROZEN, segments.last().sourceMode)
+        assertEquals(1_000L, segments.last().sourceStartMs)
+    }
+
+    @Test
     fun `reaction layout swap keeps paused source frame`() {
         val segments = compiler.compile(listOf(
             start(),

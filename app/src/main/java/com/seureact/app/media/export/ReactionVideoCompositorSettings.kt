@@ -63,6 +63,7 @@ class ReactionVideoCompositorSettings(
     private val cameraInputSize: Size,
 ) : VideoCompositorSettings {
     private val outputSize = calculateOutputSize()
+    internal val outputAspectRatio: Float get() = outputSize.width.toFloat() / outputSize.height
 
     override fun getOutputSize(inputSizes: List<Size>): Size {
         require(inputSizes.size == ReactionVideoLayerOrder.compositionOrder.size) {
@@ -97,8 +98,21 @@ class ReactionVideoCompositorSettings(
     internal fun overlayLayoutAt(inputId: Int, presentationTimeUs: Long): ReactionOverlayLayout {
         val timeNanos = presentationTimeUs * 1_000L
         val segment = segments.firstOrNull { timeNanos in it.finalStartNanos until it.finalEndNanos }
-        val cameraIsPrimary = segment?.reactionLayout == ReactionLayout.CAMERA_PRIMARY
-        return when (ReactionVideoLayerOrder.layerForInputId(inputId)) {
+        val layout = segment?.reactionLayout ?: ReactionLayout.SOURCE_PRIMARY
+        val layer = ReactionVideoLayerOrder.layerForInputId(inputId) ?: return ReactionOverlayLayout()
+        if (layout.topCameraFraction != null) {
+            val panel = layer.stackedPanel(layout) ?: return ReactionOverlayLayout(alpha = 0f)
+            val isCamera = layer == ReactionVideoLayer.CAMERA_FOREGROUND
+            val input = if (isCamera) cameraInputSize else sourceDisplaySize
+            val mirrored = isCamera && (segment?.cameraTransform ?: project.cameraTransform).mirrored
+            return ReactionOverlayLayout(
+                scaleX = outputSize.width.toFloat() / input.width * if (mirrored) -1f else 1f,
+                scaleY = outputSize.height * panel.heightFraction / input.height,
+                backgroundAnchorY = panel.centerY,
+            )
+        }
+        val cameraIsPrimary = layout == ReactionLayout.CAMERA_PRIMARY
+        return when (layer) {
             ReactionVideoLayer.CAMERA_FOREGROUND -> {
                 val transform = segment?.cameraTransform ?: project.cameraTransform
                 val scale = cameraScaleAt(presentationTimeUs)
@@ -150,7 +164,6 @@ class ReactionVideoCompositorSettings(
                     alpha = if (cameraIsPrimary) 1f else 0f,
                 )
             }
-            null -> ReactionOverlayLayout()
         }
     }
 

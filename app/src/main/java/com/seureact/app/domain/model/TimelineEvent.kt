@@ -14,6 +14,7 @@ sealed interface TimelineEvent {
         val cameraShape: CameraShape = CameraShape.CIRCLE,
         val cameraFacing: CameraFacing = CameraFacing.FRONT,
         val sourceTransform: SourceTransform = SourceTransform(),
+        val reactionLayout: ReactionLayout = ReactionLayout.SOURCE_PRIMARY,
     ) : TimelineEvent
 
     data class SourcePlay(override val finalTimeNanos: Long, override val sourcePositionMs: Long) : TimelineEvent

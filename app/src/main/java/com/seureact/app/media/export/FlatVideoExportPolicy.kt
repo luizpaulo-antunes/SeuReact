@@ -17,6 +17,7 @@ object FlatVideoExportPolicy {
     ): Boolean {
         if (project.cameraVideoPath != null || project.microphoneAudioPath != project.localSourcePath) return false
         if (project.outputAspect != OutputAspect.ORIGINAL) return false
+        if (project.artwork.isNotEmpty()) return false
         if (project.captionSettings.enabled && captions.isNotEmpty()) return false
         val segment = segments.singleOrNull() ?: return false
         val durationMs = project.metadata.durationMs

@@ -144,7 +144,7 @@ class TimelineCompiler {
                 sourceTransform = event.sourceTransform,
                 pointerMarker = null,
                 pointerMarkerStartedNanos = null,
-                reactionLayout = ReactionLayout.SOURCE_PRIMARY,
+                reactionLayout = event.reactionLayout,
             )
         }
     }

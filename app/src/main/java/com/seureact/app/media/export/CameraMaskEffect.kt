@@ -16,9 +16,12 @@ import com.seureact.app.domain.model.CameraShape
 import java.io.IOException
 
 @UnstableApi
-internal class CameraMaskEffect(private val shape: CameraShape) : GlEffect {
+internal class CameraMaskEffect(
+    private val shape: CameraShape,
+    private val targetAspectRatio: Float = cameraCropAspectRatio(shape),
+) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CameraMaskShaderProgram(context, useHdr, shape)
+        CameraMaskShaderProgram(context, useHdr, this)
 
     internal val shapeUniform: Int get() = when (shape) {
         CameraShape.CIRCLE -> 0
@@ -30,7 +33,7 @@ internal class CameraMaskEffect(private val shape: CameraShape) : GlEffect {
 
     internal fun cropScale(inputWidth: Int, inputHeight: Int): FloatArray {
         val inputAspectRatio = inputWidth.toFloat() / inputHeight
-        val scale = CameraOverlayGeometry.centerCropScale(inputAspectRatio, shape)
+        val scale = CameraOverlayGeometry.centerCropScale(inputAspectRatio, targetAspectRatio)
         return floatArrayOf(scale.x, scale.y)
     }
 }
@@ -39,9 +42,8 @@ internal class CameraMaskEffect(private val shape: CameraShape) : GlEffect {
 private class CameraMaskShaderProgram(
     context: Context,
     useHdr: Boolean,
-    shape: CameraShape,
+    private val effect: CameraMaskEffect,
 ) : BaseGlShaderProgram(useHdr, 1) {
-    private val effect = CameraMaskEffect(shape)
     private val glProgram = try {
         GlProgram(context, R.raw.camera_mask_vertex_shader, R.raw.camera_mask_fragment_shader)
     } catch (error: IOException) {

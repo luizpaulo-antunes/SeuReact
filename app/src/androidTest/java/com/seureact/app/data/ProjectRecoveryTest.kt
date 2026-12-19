@@ -6,6 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seureact.app.data.local.ReactionDatabase
 import com.seureact.app.domain.model.ProjectStatus
+import com.seureact.app.domain.model.ArtworkFont
+import com.seureact.app.domain.model.ArtworkKind
+import com.seureact.app.domain.model.ArtworkSticker
+import com.seureact.app.domain.model.ArtworkStyle
+import com.seureact.app.domain.model.ReactionArtwork
+import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.CaptionSettings
 import com.seureact.app.domain.model.CaptionStyle
@@ -83,6 +89,24 @@ class ProjectRecoveryTest {
         repository.replaceEditClips(project.id, clips)
 
         assertEquals(clips, repository.getEditClips(project.id))
+    }
+
+    @Test
+    fun stackedLayoutAndArtworkSurviveReloadAndRemoval() = runTest {
+        val title = ReactionArtwork(
+            text = "Olha o detalhe\n\"É aqui\" 👀",
+            style = ArtworkStyle.HEADLINE, font = ArtworkFont.SERIF,
+            centerY = 0.33f, scale = 1.3f,
+        )
+        val sticker = ReactionArtwork(kind = ArtworkKind.STICKER, sticker = ArtworkSticker.EYES, centerX = 0.8f)
+        val project = project(ProjectStatus.PREPARING).copy(
+            initialLayout = ReactionLayout.CAMERA_TOP_THIRD,
+            artwork = listOf(title, sticker),
+        )
+        repository.createProject(project)
+        assertEquals(project, repository.getProject(project.id))
+        repository.updateProject(project.copy(artwork = listOf(sticker)))
+        assertEquals(listOf(sticker), repository.getProject(project.id)?.artwork)
     }
 
     private fun project(status: ProjectStatus) = ReactionProject(

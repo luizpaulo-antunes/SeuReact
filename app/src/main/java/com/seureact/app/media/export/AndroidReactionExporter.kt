@@ -15,10 +15,12 @@ import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Size
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import com.seureact.app.domain.model.CameraOverlayGeometry
 import com.seureact.app.domain.model.CaptionCue
 import com.seureact.app.domain.model.ReactionProject
 import com.seureact.app.domain.timeline.RenderSegment
@@ -82,15 +84,17 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         val orientedDimensions = SourceVideoGeometry.orientedSize(encodedWidth, encodedHeight, rotation)
         val sourceDisplaySize = Size(orientedDimensions.width, orientedDimensions.height)
         val cameraDisplaySize = videoDisplaySize(cameraFile)
+        val compositor = ReactionVideoCompositorSettings(project, segments, sourceDisplaySize, cameraDisplaySize)
         val sourceItems = try {
             segments.mapIndexed { index, segment ->
+                val effects = sourceVideoEffects(segment, compositor.outputAspectRatio)
                 when (segment.sourceMode) {
                     SourceRenderMode.PLAYING -> editedVideo(
                         path = project.localSourcePath,
                         startMs = segment.sourceStartMs,
                         endMs = segment.sourceEndMs,
                         volume = if (segment.sourceMuted) 0f else segment.sourceVolume,
-                        videoEffects = sourceVideoEffects(segment),
+                        videoEffects = effects,
                     )
                     SourceRenderMode.FROZEN -> {
                         val frameFile = File(stillDirectory, "frame_$index.jpg")
@@ -100,7 +104,7 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
                         ) ?: error("Não foi possível obter o frame congelado em ${segment.sourceStartMs} ms")
                         frameFile.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                         bitmap.recycle()
-                        editedImage(frameFile, segment.durationNanos / 1_000_000L, sourceVideoEffects(segment))
+                        editedImage(frameFile, segment.durationNanos / 1_000_000L, effects)
                     }
                 }
             }
@@ -113,7 +117,12 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
                 startMs = segment.cameraStartNanos / 1_000_000L,
                 endMs = segment.cameraEndNanos / 1_000_000L,
                 volume = segment.microphoneVolume,
-                videoEffects = cameraVideoEffects(segment.cameraShape),
+                videoEffects = layoutVideoEffects(
+                    segment.reactionLayout,
+                    segment.cameraShape,
+                    ReactionVideoLayer.CAMERA_FOREGROUND,
+                    compositor.outputAspectRatio,
+                ),
             )
         }
         val cameraBackgroundItems = segments.map { segment ->
@@ -133,10 +142,8 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
             ReactionVideoLayer.CAMERA_BACKGROUND to cameraBackgroundSequence,
         )
         return Composition.Builder(ReactionVideoLayerOrder.compositionOrder.map(sequences::getValue))
-            .setVideoCompositorSettings(
-                ReactionVideoCompositorSettings(project, segments, sourceDisplaySize, cameraDisplaySize),
-            )
-            .setEffects(captionEffects(project, captions))
+            .setVideoCompositorSettings(compositor)
+            .setEffects(compositionEffects(project, captions))
             .build()
     }
 
@@ -154,23 +161,23 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
                 startMs = segment.sourceStartMs,
                 endMs = segment.sourceEndMs,
                 volume = if (segment.sourceMuted) 0f else segment.sourceVolume,
-                videoEffects = sourceVideoEffects(segment),
+                videoEffects = sourceVideoEffects(segment, CameraOverlayGeometry.outputAspectRatio(project)),
             )
         }
         return Composition.Builder(listOf(EditedMediaItemSequence.withAudioAndVideoFrom(items)))
-            .setEffects(captionEffects(project, captions))
+            .setEffects(compositionEffects(project, captions))
             .build()
     }
 
-    private fun captionEffects(project: ReactionProject, captions: List<CaptionCue>): Effects =
-        if (project.captionSettings.enabled && captions.isNotEmpty()) {
-            Effects(
-                emptyList(),
-                listOf(OverlayEffect(listOf(CaptionCanvasOverlay(captions, project.captionSettings)))),
-            )
-        } else {
-            Effects.EMPTY
+    private fun compositionEffects(project: ReactionProject, captions: List<CaptionCue>): Effects {
+        val overlays = buildList<TextureOverlay> {
+            if (project.artwork.isNotEmpty()) add(ReactionArtworkCanvasOverlay(project.artwork))
+            if (project.captionSettings.enabled && captions.isNotEmpty()) {
+                add(CaptionCanvasOverlay(captions, project.captionSettings))
+            }
         }
+        return if (overlays.isEmpty()) Effects.EMPTY else Effects(emptyList(), listOf(OverlayEffect(overlays)))
+    }
 
     private fun videoDisplaySize(file: File): Size {
         val retriever = MediaMetadataRetriever()
@@ -236,14 +243,15 @@ class AndroidReactionExporter(private val context: Context) : ReactionExporter {
         return Effects(processors, videoEffects)
     }
 
-    private fun sourceVideoEffects(segment: RenderSegment): List<Effect> = buildList {
-        segment.pointerMarker?.let { marker ->
+    private fun sourceVideoEffects(segment: RenderSegment, outputAspectRatio: Float): List<Effect> = buildList {
+        val marker = segment.pointerMarker
+        if (marker != null && segment.reactionLayout.topCameraFraction == null) {
             val initialElapsedUs = segment.pointerMarkerStartedNanos
                 ?.let { (segment.finalStartNanos - it).coerceAtLeast(0L) / 1_000L }
                 ?: 0L
             add(OverlayEffect(listOf(PointerCanvasOverlay(marker, initialElapsedUs))))
         }
-        addAll(sourceLayoutVideoEffects(segment.reactionLayout, segment.cameraShape))
+        addAll(layoutVideoEffects(segment.reactionLayout, segment.cameraShape, ReactionVideoLayer.SOURCE, outputAspectRatio))
     }
 
     private fun copyToGallery(project: ReactionProject, source: File): Uri {
