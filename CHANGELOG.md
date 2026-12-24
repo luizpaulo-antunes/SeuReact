@@ -4,6 +4,10 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.2-rc.1 - 2026-12-24
+
+- Na pós-edição, arraste o título com um dedo e use dois dedos para mudar o tamanho e girá-lo na prévia. A posição, a escala e a rotação ficam salvas no projeto e são aplicadas ao MP4.
+
 ## 0.3.1 - 2026-12-19
 
 - Títulos e adesivos ficam na pós-produção e podem ser arrastados diretamente na prévia.

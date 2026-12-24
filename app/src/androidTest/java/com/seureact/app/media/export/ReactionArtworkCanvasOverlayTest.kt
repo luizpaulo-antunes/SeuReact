@@ -22,7 +22,7 @@ class ReactionArtworkCanvasOverlayTest {
     fun previewAndExportRenderIdenticalLayersWithinTheRequestedFrame() {
         val artwork = listOf(
             ReactionArtwork(text = "Repare no detalhe", style = ArtworkStyle.HEADLINE, centerY = 0f),
-            ReactionArtwork(text = "OLHA\nISSO", style = ArtworkStyle.IMPACT),
+            ReactionArtwork(text = "OLHA\nISSO", style = ArtworkStyle.IMPACT, rotationDegrees = 35f),
             ReactionArtwork(kind = ArtworkKind.STICKER, centerX = 1f, centerY = 1f, scale = 2f),
         )
         val preview = Bitmap.createBitmap(WIDTH + 20, HEIGHT + 20, Bitmap.Config.ARGB_8888)
@@ -46,6 +46,25 @@ class ReactionArtworkCanvasOverlayTest {
         } finally {
             preview.recycle()
             export.recycle()
+        }
+    }
+
+    @Test
+    fun exportRotatesTitleAroundItsCenter() {
+        val item = ReactionArtwork(text = "Título da reação", style = ArtworkStyle.HEADLINE)
+        val image = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(image)
+            ReactionArtworkCanvasOverlay(listOf(item)).onDraw(canvas, 0L)
+            assertTrue(Color.alpha(image.getPixel(WIDTH / 2 + 20, HEIGHT / 2)) > 0)
+            assertEquals(Color.TRANSPARENT, image.getPixel(WIDTH / 2, HEIGHT / 2 + 20))
+
+            image.eraseColor(Color.TRANSPARENT)
+            ReactionArtworkCanvasOverlay(listOf(item.copy(rotationDegrees = 90f))).onDraw(canvas, 0L)
+            assertEquals(Color.TRANSPARENT, image.getPixel(WIDTH / 2 + 20, HEIGHT / 2))
+            assertTrue(Color.alpha(image.getPixel(WIDTH / 2, HEIGHT / 2 + 20)) > 0)
+        } finally {
+            image.recycle()
         }
     }
 

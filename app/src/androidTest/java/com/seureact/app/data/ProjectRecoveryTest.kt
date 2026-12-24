@@ -96,7 +96,7 @@ class ProjectRecoveryTest {
         val title = ReactionArtwork(
             text = "Olha o detalhe\n\"É aqui\" 👀",
             style = ArtworkStyle.HEADLINE, font = ArtworkFont.SERIF,
-            centerY = 0.33f, scale = 1.3f,
+            centerY = 0.33f, scale = 1.3f, rotationDegrees = -42f,
         )
         val sticker = ReactionArtwork(kind = ArtworkKind.STICKER, sticker = ArtworkSticker.EYES, centerX = 0.8f)
         val project = project(ProjectStatus.PREPARING).copy(
@@ -107,6 +107,14 @@ class ProjectRecoveryTest {
         assertEquals(project, repository.getProject(project.id))
         repository.updateProject(project.copy(artwork = listOf(sticker)))
         assertEquals(listOf(sticker), repository.getProject(project.id)?.artwork)
+    }
+
+    @Test
+    fun artworkSavedBeforeRotationStillDecodes() {
+        val artwork = decodeArtwork(
+            """[{"id":"old-title","kind":"TITLE","text":"Título","style":"IMPACT","font":"CONDENSED","sticker":"FIRE","x":0.5,"y":0.5,"scale":1.0}]""",
+        )
+        assertEquals(ReactionArtwork(id = "old-title", text = "Título"), artwork.single())
     }
 
     private fun project(status: ProjectStatus) = ReactionProject(

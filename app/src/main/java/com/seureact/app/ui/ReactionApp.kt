@@ -5,6 +5,8 @@ import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.view.HapticFeedbackConstants
@@ -21,6 +23,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -120,6 +128,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -133,9 +142,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
@@ -183,9 +189,11 @@ import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
 import com.seureact.app.domain.model.ReactionArtwork
+import com.seureact.app.domain.model.ArtworkKind
 import com.seureact.app.media.ReactionArtworkPainter
 import com.seureact.app.media.PointerMarkerPainter
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
@@ -1003,40 +1011,67 @@ private fun SourcePlayerPreview(player: Player, layout: ReactionLayout, transfor
 }
 
 @Composable
-private fun ArtworkPreview(artwork: List<ReactionArtwork>, onChange: (List<ReactionArtwork>) -> Unit) {
+internal fun ArtworkPreview(artwork: List<ReactionArtwork>, onChange: (List<ReactionArtwork>) -> Unit) {
     if (artwork.isEmpty()) return
     val painter = remember { ReactionArtworkPainter() }
     val current by rememberUpdatedState(artwork)
     val save by rememberUpdatedState(onChange)
-    val bounds = remember { mutableMapOf<String, android.graphics.RectF>() }
+    val bounds = remember { mutableMapOf<String, RectF>() }
+    val view = LocalView.current
     var moving by remember { mutableStateOf<ReactionArtwork?>(null) }
-    Canvas(Modifier.fillMaxSize().zIndex(3f).pointerInput(Unit) {
+    Canvas(Modifier.fillMaxSize().zIndex(3f).pointerInput(view) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            val item = current.lastOrNull { bounds[it.id]?.contains(down.position.x, down.position.y) == true }
-                ?: return@awaitEachGesture
+            val item = current.lastOrNull {
+                bounds[it.id]?.containsArtworkTouch(down.position, it.rotationDegrees) == true
+            } ?: return@awaitEachGesture
             val rect = bounds.getValue(item.id)
             val startX = rect.centerX()
             val startY = rect.centerY()
+            val isTitle = item.kind == ArtworkKind.TITLE
+            val touchSlop = viewConfiguration.touchSlop
+            var pan = Offset.Zero
+            var scale = item.scale
+            var rotation = 0f
             down.consume()
             try {
                 do {
                     val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
-                    val delta = change.position - down.position
-                    if (moving != null || delta.getDistance() > viewConfiguration.touchSlop) {
-                        moving = item.copy(
-                            centerX = ((startX + delta.x) / size.width).coerceIn(0f, 1f),
-                            centerY = ((startY + delta.y) / size.height).coerceIn(0f, 1f),
+                    if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+                    pan += event.calculatePan()
+                    if (isTitle) {
+                        scale = (scale * event.calculateZoom()).coerceIn(ReactionArtwork.MIN_SCALE, ReactionArtwork.MAX_SCALE)
+                        rotation += event.calculateRotation()
+                    }
+                    if (moving == null) {
+                        val radius = event.calculateCentroidSize(useCurrent = false)
+                        val zoomMotion = abs(1f - scale / item.scale) * radius
+                        val rotationMotion = abs(Math.toRadians(rotation.toDouble())) * radius
+                        if (pan.getDistance() <= touchSlop && zoomMotion <= touchSlop && rotationMotion <= touchSlop) continue
+                    }
+                    moving = item.copy(
+                        centerX = ((startX + pan.x) / size.width).coerceIn(0f, 1f),
+                        centerY = ((startY + pan.y) / size.height).coerceIn(0f, 1f),
+                        scale = scale,
+                        rotationDegrees = (item.rotationDegrees + rotation) % 360f,
+                    )
+                    event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
+                } while (event.changes.any { it.pressed })
+
+                val moved = moving ?: return@awaitEachGesture
+                save(current.map { latest ->
+                    if (latest.id == moved.id) {
+                        latest.copy(
+                            centerX = moved.centerX,
+                            centerY = moved.centerY,
+                            scale = moved.scale,
+                            rotationDegrees = moved.rotationDegrees,
                         )
-                        change.consume()
+                    } else {
+                        latest
                     }
-                    if (!change.pressed) {
-                        moving?.let { moved -> save(current.map { if (it.id == moved.id) moved else it }) }
-                        break
-                    }
-                } while (true)
+                })
+                if (isTitle) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             } finally {
                 moving = null
             }
@@ -1047,6 +1082,13 @@ private fun ArtworkPreview(artwork: List<ReactionArtwork>, onChange: (List<React
         bounds.clear()
         painter.draw(drawContext.canvas.nativeCanvas, displayed, size.width, size.height, bounds)
     }
+}
+
+private fun RectF.containsArtworkTouch(position: Offset, rotationDegrees: Float): Boolean {
+    if (rotationDegrees == 0f) return contains(position.x, position.y)
+    val point = floatArrayOf(position.x, position.y)
+    Matrix().apply { setRotate(-rotationDegrees, centerX(), centerY()) }.mapPoints(point)
+    return contains(point[0], point[1])
 }
 
 private fun texturePlayerView(context: android.content.Context): PlayerView {
