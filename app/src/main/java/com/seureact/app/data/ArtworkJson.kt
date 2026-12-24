@@ -22,6 +22,7 @@ internal fun encodeArtwork(artwork: List<ReactionArtwork>): String {
             put("x", item.centerX.toDouble())
             put("y", item.centerY.toDouble())
             put("scale", item.scale.toDouble())
+            put("rotationDegrees", item.rotationDegrees.toDouble())
         })
     }
     return array.toString()
@@ -42,6 +43,7 @@ internal fun decodeArtwork(json: String): List<ReactionArtwork> {
             centerX = item.getDouble("x").toFloat(),
             centerY = item.getDouble("y").toFloat(),
             scale = item.getDouble("scale").toFloat(),
+            rotationDegrees = item.optDouble("rotationDegrees", 0.0).toFloat(),
         )
     }
 }

@@ -16,7 +16,10 @@ import com.seureact.app.domain.model.ArtworkKind
 import com.seureact.app.domain.model.ArtworkStyle
 import com.seureact.app.domain.model.ReactionArtwork
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 class ReactionArtworkPainter {
     private val background = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -92,11 +95,19 @@ class ReactionArtworkPainter {
         val cardHeight = layout.height + 2 * paddingY
         val outerWidth = cardWidth + accent
         val outerHeight = cardHeight + accent
-        val fit = minOf(1f, (width - 2 * MARGIN) / outerWidth, (height - 2 * MARGIN) / outerHeight)
-        val left = frameCenter(item.centerX, width, outerWidth * fit) - outerWidth * fit / 2f
-        val top = frameCenter(item.centerY, height, outerHeight * fit) - outerHeight * fit / 2f
+        val angle = Math.toRadians(item.rotationDegrees.toDouble())
+        val cosine = abs(cos(angle)).toFloat()
+        val sine = abs(sin(angle)).toFloat()
+        val rotatedWidth = outerWidth * cosine + outerHeight * sine
+        val rotatedHeight = outerWidth * sine + outerHeight * cosine
+        val fit = minOf(1f, (width - 2 * MARGIN) / rotatedWidth, (height - 2 * MARGIN) / rotatedHeight)
+        val centerX = frameCenter(item.centerX, width, rotatedWidth * fit)
+        val centerY = frameCenter(item.centerY, height, rotatedHeight * fit)
+        val left = centerX - outerWidth * fit / 2f
+        val top = centerY - outerHeight * fit / 2f
 
         canvas.withSave {
+            rotate(item.rotationDegrees, centerX, centerY)
             translate(left, top)
             scale(fit, fit)
             if (headline) {

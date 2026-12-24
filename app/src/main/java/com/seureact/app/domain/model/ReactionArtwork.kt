@@ -21,6 +21,7 @@ data class ReactionArtwork(
     val centerX: Float = 0.5f,
     val centerY: Float = 0.5f,
     val scale: Float = 1f,
+    val rotationDegrees: Float = 0f,
 ) {
     companion object {
         const val MIN_SCALE = 0.5f
