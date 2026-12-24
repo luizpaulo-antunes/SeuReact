@@ -5,8 +5,6 @@ import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
-import android.graphics.Matrix
-import android.graphics.RectF
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.view.HapticFeedbackConstants
@@ -23,12 +21,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroidSize
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateRotation
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -128,7 +120,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -154,6 +145,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -188,12 +180,8 @@ import com.seureact.app.domain.model.ReactionLayout
 import com.seureact.app.domain.model.SourceTransform
 import com.seureact.app.domain.timeline.TimelineEditor
 import com.seureact.app.media.capture.CameraCaptureController
-import com.seureact.app.domain.model.ReactionArtwork
-import com.seureact.app.domain.model.ArtworkKind
-import com.seureact.app.media.ReactionArtworkPainter
 import com.seureact.app.media.PointerMarkerPainter
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
@@ -1010,87 +998,6 @@ private fun SourcePlayerPreview(player: Player, layout: ReactionLayout, transfor
     )
 }
 
-@Composable
-internal fun ArtworkPreview(artwork: List<ReactionArtwork>, onChange: (List<ReactionArtwork>) -> Unit) {
-    if (artwork.isEmpty()) return
-    val painter = remember { ReactionArtworkPainter() }
-    val current by rememberUpdatedState(artwork)
-    val save by rememberUpdatedState(onChange)
-    val bounds = remember { mutableMapOf<String, RectF>() }
-    val view = LocalView.current
-    var moving by remember { mutableStateOf<ReactionArtwork?>(null) }
-    Canvas(Modifier.fillMaxSize().zIndex(3f).pointerInput(view) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            val item = current.lastOrNull {
-                bounds[it.id]?.containsArtworkTouch(down.position, it.rotationDegrees) == true
-            } ?: return@awaitEachGesture
-            val rect = bounds.getValue(item.id)
-            val startX = rect.centerX()
-            val startY = rect.centerY()
-            val isTitle = item.kind == ArtworkKind.TITLE
-            val touchSlop = viewConfiguration.touchSlop
-            var pan = Offset.Zero
-            var scale = item.scale
-            var rotation = 0f
-            down.consume()
-            try {
-                do {
-                    val event = awaitPointerEvent()
-                    if (event.changes.any { it.isConsumed }) return@awaitEachGesture
-                    pan += event.calculatePan()
-                    if (isTitle) {
-                        scale = (scale * event.calculateZoom()).coerceIn(ReactionArtwork.MIN_SCALE, ReactionArtwork.MAX_SCALE)
-                        rotation += event.calculateRotation()
-                    }
-                    if (moving == null) {
-                        val radius = event.calculateCentroidSize(useCurrent = false)
-                        val zoomMotion = abs(1f - scale / item.scale) * radius
-                        val rotationMotion = abs(Math.toRadians(rotation.toDouble())) * radius
-                        if (pan.getDistance() <= touchSlop && zoomMotion <= touchSlop && rotationMotion <= touchSlop) continue
-                    }
-                    moving = item.copy(
-                        centerX = ((startX + pan.x) / size.width).coerceIn(0f, 1f),
-                        centerY = ((startY + pan.y) / size.height).coerceIn(0f, 1f),
-                        scale = scale,
-                        rotationDegrees = (item.rotationDegrees + rotation) % 360f,
-                    )
-                    event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
-                } while (event.changes.any { it.pressed })
-
-                val moved = moving ?: return@awaitEachGesture
-                save(current.map { latest ->
-                    if (latest.id == moved.id) {
-                        latest.copy(
-                            centerX = moved.centerX,
-                            centerY = moved.centerY,
-                            scale = moved.scale,
-                            rotationDegrees = moved.rotationDegrees,
-                        )
-                    } else {
-                        latest
-                    }
-                })
-                if (isTitle) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            } finally {
-                moving = null
-            }
-        }
-    }) {
-        val moved = moving
-        val displayed = if (moved == null) artwork else artwork.map { if (it.id == moved.id) moved else it }
-        bounds.clear()
-        painter.draw(drawContext.canvas.nativeCanvas, displayed, size.width, size.height, bounds)
-    }
-}
-
-private fun RectF.containsArtworkTouch(position: Offset, rotationDegrees: Float): Boolean {
-    if (rotationDegrees == 0f) return contains(position.x, position.y)
-    val point = floatArrayOf(position.x, position.y)
-    Matrix().apply { setRotate(-rotationDegrees, centerX(), centerY()) }.mapPoints(point)
-    return contains(point[0], point[1])
-}
-
 private fun texturePlayerView(context: android.content.Context): PlayerView {
     val parent = android.widget.FrameLayout(context)
     return LayoutInflater.from(context).inflate(R.layout.view_texture_player, parent, false) as PlayerView
@@ -1887,38 +1794,41 @@ private fun EditorPreview(state: MainUiState, viewModel: MainViewModel, modifier
             .size(pipWidth, pipHeight)
             .clip(pipShape)
             .border(2.dp, Color.White.copy(alpha = 0.9f), pipShape)
-        Box(
-            Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black),
+        ArtworkPreview(
+            artwork = project.artwork,
+            frame = DpSize(canvasWidth, canvasHeight),
+            onChange = viewModel::updateArtwork,
         ) {
-            Box(Modifier.sourcePane(layout, pipModifier)) {
-                SourcePlayerPreview(viewModel.player, layout, sourceTransform)
-            }
-            if (project.cameraVideoPath != null) {
-                Box(Modifier.cameraPane(layout, pipModifier)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = if (transform.mirrored) -1f else 1f
-                        },
-                        factory = {
-                            texturePlayerView(it).apply {
-                                player = viewModel.editorCameraPlayer
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            }
-                        },
-                        update = {
-                            it.player = viewModel.editorCameraPlayer
-                            it.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        },
-                    )
+            Box(Modifier.size(canvasWidth, canvasHeight).clipToBounds().background(Color.Black)) {
+                Box(Modifier.sourcePane(layout, pipModifier)) {
+                    SourcePlayerPreview(viewModel.player, layout, sourceTransform)
+                }
+                if (project.cameraVideoPath != null) {
+                    Box(Modifier.cameraPane(layout, pipModifier)) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = if (transform.mirrored) -1f else 1f
+                            },
+                            factory = {
+                                texturePlayerView(it).apply {
+                                    player = viewModel.editorCameraPlayer
+                                    useController = false
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                }
+                            },
+                            update = {
+                                it.player = viewModel.editorCameraPlayer
+                                it.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            },
+                        )
+                    }
                 }
             }
-            ArtworkPreview(project.artwork, viewModel::updateArtwork)
             if (project.captionSettings.enabled && activeCaption != null) {
                 EditorCaptionOverlay(
                     project.captionSettings,
                     activeCaption,
-                    Modifier.zIndex(4f),
+                    Modifier.size(canvasWidth, canvasHeight).zIndex(4f),
                 )
             }
         }
