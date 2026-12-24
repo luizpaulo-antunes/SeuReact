@@ -9,7 +9,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seureact.app.domain.model.ReactionArtwork
 import org.junit.Assert.assertEquals
@@ -23,12 +25,70 @@ class ArtworkPreviewTest {
     val compose = createComposeRule()
 
     @Test
+    fun titlePinchesWhenSecondFingerStartsBesidePortraitVideo() {
+        val artwork = mutableStateOf(listOf(ReactionArtwork(text = "Título da reação")))
+        compose.setContent {
+            Box(Modifier.size(280.dp, 240.dp).testTag("preview")) {
+                ArtworkPreview(artwork.value, DpSize(120.dp, 240.dp), onChange = { artwork.value = it }) {
+                    AndroidView(
+                        factory = { android.view.View(it).apply { isClickable = true } },
+                        modifier = Modifier.size(120.dp, 240.dp),
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithTag("preview").performTouchInput {
+            val spread = width * 0.3f
+            val increment = spread / 4f
+            down(0, center)
+            down(1, center + Offset(spread, 0f))
+            updatePointerTo(0, center - Offset(increment, 0f))
+            updatePointerTo(1, center + Offset(spread + increment, 0f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            val title = artwork.value.single()
+            assertEquals(1.5f, title.scale, 0.01f)
+            assertEquals(0.5f, title.centerX, 0.01f)
+        }
+    }
+
+    @Test
+    fun titleRotatesWhenFingersStartOnOppositeSidesOfTheText() {
+        val artwork = mutableStateOf(listOf(ReactionArtwork(text = "Título")))
+        compose.setContent {
+            Box(Modifier.size(280.dp).testTag("preview")) {
+                ArtworkPreview(artwork.value, DpSize(280.dp, 280.dp), onChange = { artwork.value = it })
+            }
+        }
+
+        compose.onNodeWithTag("preview").performTouchInput {
+            val radius = width * 0.2f
+            down(0, center - Offset(0f, radius))
+            down(1, center + Offset(0f, radius))
+            updatePointerTo(0, center - Offset(radius, 0f))
+            updatePointerTo(1, center + Offset(radius, 0f))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle {
+            val title = artwork.value.single()
+            assertEquals(-90f, title.rotationDegrees, 0.1f)
+            assertEquals(1f, title.scale, 0.01f)
+        }
+    }
+
+    @Test
     fun titlePinchesAndRotatesThenContinuesDraggingWithOneFinger() {
         val title = ReactionArtwork(text = "Título da reação")
         val artwork = mutableStateOf(listOf(title))
         compose.setContent {
             Box(Modifier.size(280.dp).testTag("preview")) {
-                ArtworkPreview(artwork.value) { artwork.value = it }
+                ArtworkPreview(artwork.value, DpSize(280.dp, 280.dp), onChange = { artwork.value = it })
             }
         }
 
