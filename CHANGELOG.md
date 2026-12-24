@@ -4,6 +4,11 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.2 - 2026-12-24
+
+- Na pós-edição, arraste títulos com um dedo e use pinça ou rotação com dois dedos sobre ou ao redor do texto, inclusive nas margens da prévia vertical.
+- A posição, o tamanho e a rotação ficam salvos no rascunho e aparecem no MP4. Os gestos foram confirmados em aparelho físico.
+
 ## 0.3.2-rc.2 - 2026-12-24
 
 - A pinça e a rotação do título funcionam quando os dedos começam ao redor do texto ou nas margens laterais da prévia vertical.
