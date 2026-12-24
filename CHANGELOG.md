@@ -4,6 +4,8 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.2-rc.2 - 2026-12-24
+
 - A pinça e a rotação do título funcionam quando os dedos começam ao redor do texto ou nas margens laterais da prévia vertical.
 
 ## 0.3.2-rc.1 - 2026-12-24
