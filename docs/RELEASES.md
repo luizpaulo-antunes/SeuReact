@@ -20,7 +20,7 @@ Durante o desenvolvimento inicial, releases `0.x` representam marcos funcionais.
 6. Mesclar na `main` após revisão.
 7. Mover mudanças de `Não lançado` para a nova versão e data.
 8. Atualizar `versionCode` e `versionName` em `app/build.gradle.kts`.
-9. Criar tag anotada `vX.Y.Z` e uma GitHub Release com notas do changelog.
+9. Criar tag anotada `vX.Y.Z` e enviar com `git push origin vX.Y.Z`. O workflow **Android Release** publica a GitHub Release com `SeuReact-X.Y.Z.apk` e notas extraídas do `CHANGELOG.md`.
 
 ## Comandos locais
 
