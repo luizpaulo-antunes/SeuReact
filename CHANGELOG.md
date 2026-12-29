@@ -4,6 +4,10 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.3-rc.2 - 2026-12-29
+
+- Corrige a compilação do gesto do PiP no DualCam no CI (detector de transformação sem aninhar `awaitEachGesture`).
+
 ## 0.3.3-rc.1 - 2026-12-29
 
 - O DualCam limita atualizações do PiP durante arraste e pinça para reduzir travamentos, aplica o último enquadramento ao soltar o dedo, usa prévia em até 720p enquanto mantém a gravação em HD e isola o cronômetro da recomposição da tela da câmera.

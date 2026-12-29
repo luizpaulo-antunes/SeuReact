@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -378,21 +377,19 @@ fun DualCameraScreen(
                         }
                         .pointerInput(canvasWidthPx, canvasHeightPx, phase) {
                             while (true) {
-                                awaitEachGesture {
-                                    var draft = pipTransformState.value
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        draft = draft.copy(
-                                            centerX = draft.centerX + pan.x / canvasWidthPx,
-                                            centerY = draft.centerY + pan.y / canvasHeightPx,
-                                            width = draft.width * zoom,
-                                        )
-                                        pipTransform = DualCameraGeometry.constrain(draft)
-                                        runCatching { controller.updatePip(draft, urgent = false) }
-                                    }
-                                    controller.flushPendingPip()?.let { result ->
-                                        if (result.appliedToCamera) {
-                                            pipTransform = result.transform
-                                        }
+                                var draft = pipTransformState.value
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    draft = draft.copy(
+                                        centerX = draft.centerX + pan.x / canvasWidthPx,
+                                        centerY = draft.centerY + pan.y / canvasHeightPx,
+                                        width = draft.width * zoom,
+                                    )
+                                    pipTransform = DualCameraGeometry.constrain(draft)
+                                    runCatching { controller.updatePip(draft, urgent = false) }
+                                }
+                                controller.flushPendingPip()?.let { result ->
+                                    if (result.appliedToCamera) {
+                                        pipTransform = result.transform
                                     }
                                 }
                             }
