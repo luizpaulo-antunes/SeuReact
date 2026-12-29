@@ -4,6 +4,10 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.3-rc.4 - 2026-12-29
+
+- O limitador do PiP do DualCam usa estado interno explícito antes do primeiro commit, evitando liberar todas as atualizações quando o relógio de teste começa em zero.
+
 ## 0.3.3-rc.3 - 2026-12-29
 
 - O limitador do PiP do DualCam aplica a primeira posição sem esperar o intervalo mínimo, corrigindo teste unitário e um possível atraso na abertura do modo.

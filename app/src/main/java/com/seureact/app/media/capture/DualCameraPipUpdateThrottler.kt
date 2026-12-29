@@ -11,7 +11,7 @@ internal class DualCameraPipUpdateThrottler(
     private val minIntervalMs: Long = PIP_UPDATE_MIN_INTERVAL_MS,
     private val clock: () -> Long = { SystemClock.uptimeMillis() },
 ) {
-    private var lastCommitMs = 0L
+    private var lastCommitMs = UNCOMMITTED
     private var pending: DualCameraPipTransform? = null
 
     fun peekPending(): DualCameraPipTransform? = pending
@@ -24,7 +24,7 @@ internal class DualCameraPipUpdateThrottler(
 
     fun shouldApplyNow(urgent: Boolean, constrained: DualCameraPipTransform, committed: DualCameraPipTransform): Boolean {
         if (urgent || constrained == committed) return true
-        if (lastCommitMs == 0L) return true
+        if (lastCommitMs == UNCOMMITTED) return true
         val now = clock()
         return now - lastCommitMs >= minIntervalMs
     }
@@ -39,11 +39,12 @@ internal class DualCameraPipUpdateThrottler(
     }
 
     fun reset() {
-        lastCommitMs = 0L
+        lastCommitMs = UNCOMMITTED
         pending = null
     }
 
     companion object {
         const val PIP_UPDATE_MIN_INTERVAL_MS = 33L
+        private const val UNCOMMITTED = -1L
     }
 }
