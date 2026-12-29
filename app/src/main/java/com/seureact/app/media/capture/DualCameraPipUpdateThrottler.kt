@@ -24,6 +24,7 @@ internal class DualCameraPipUpdateThrottler(
 
     fun shouldApplyNow(urgent: Boolean, constrained: DualCameraPipTransform, committed: DualCameraPipTransform): Boolean {
         if (urgent || constrained == committed) return true
+        if (lastCommitMs == 0L) return true
         val now = clock()
         return now - lastCommitMs >= minIntervalMs
     }
