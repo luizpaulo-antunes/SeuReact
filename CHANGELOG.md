@@ -4,6 +4,10 @@ Todas as mudanças relevantes deste projeto são documentadas aqui. O projeto se
 
 ## Não lançado
 
+## 0.3.3-rc.1 - 2026-12-29
+
+- O DualCam limita atualizações do PiP durante arraste e pinça para reduzir travamentos, aplica o último enquadramento ao soltar o dedo, usa prévia em até 720p enquanto mantém a gravação em HD e isola o cronômetro da recomposição da tela da câmera.
+
 ## 0.3.2 - 2026-12-24
 
 - Na pós-edição, arraste títulos com um dedo e use pinça ou rotação com dois dedos sobre ou ao redor do texto, inclusive nas margens da prévia vertical.

@@ -12,6 +12,7 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import com.seureact.app.R
 import com.seureact.app.domain.model.DualCameraGeometry
+import com.seureact.app.domain.model.DualCameraPipCorrection
 import com.seureact.app.domain.model.DualCameraPipTransform
 import java.io.IOException
 
@@ -52,6 +53,7 @@ private class DualCameraPipCorrectionShaderProgram(
     private val pipCenter = FloatArray(2)
     private val pipHalfSize = FloatArray(2)
     private val cropScale = FloatArray(2)
+    private var lastCorrection: DualCameraPipCorrection? = null
 
     init {
         val identity = GlUtil.create4x4IdentityMatrix()
@@ -67,17 +69,20 @@ private class DualCameraPipCorrectionShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val correction = effect.correction()
-            pipCenter[0] = correction.textureCenterX
-            pipCenter[1] = correction.textureCenterY
-            pipHalfSize[0] = correction.textureHalfWidth
-            pipHalfSize[1] = correction.textureHalfHeight
-            cropScale[0] = correction.cropScaleX
-            cropScale[1] = correction.cropScaleY
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            glProgram.setFloatsUniform("uPipCenter", pipCenter)
-            glProgram.setFloatsUniform("uPipHalfSize", pipHalfSize)
-            glProgram.setFloatsUniform("uCropScale", cropScale)
+            if (correction != lastCorrection) {
+                pipCenter[0] = correction.textureCenterX
+                pipCenter[1] = correction.textureCenterY
+                pipHalfSize[0] = correction.textureHalfWidth
+                pipHalfSize[1] = correction.textureHalfHeight
+                cropScale[0] = correction.cropScaleX
+                cropScale[1] = correction.cropScaleY
+                glProgram.setFloatsUniform("uPipCenter", pipCenter)
+                glProgram.setFloatsUniform("uPipHalfSize", pipHalfSize)
+                glProgram.setFloatsUniform("uCropScale", cropScale)
+                lastCorrection = correction
+            }
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()

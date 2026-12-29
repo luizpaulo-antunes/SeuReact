@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,14 +146,17 @@ fun DualCameraScreen(
     var canvasWidthPx by remember { mutableIntStateOf(1) }
     var canvasHeightPx by remember { mutableIntStateOf(1) }
     var recordingStartedAt by remember { mutableLongStateOf(0L) }
-    var elapsedMillis by remember { mutableLongStateOf(0L) }
     var confirmStop by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
     val teleprompterState = rememberTeleprompterState(teleprompterSettings, onTeleprompterSettingsChange)
 
-    fun applyPip(proposed: DualCameraPipTransform) {
-        runCatching { controller.updatePip(proposed) }
-            .onSuccess { pipTransform = it }
+    fun applyPip(proposed: DualCameraPipTransform, urgent: Boolean = true) {
+        runCatching { controller.updatePip(proposed, urgent = urgent) }
+            .onSuccess { result ->
+                if (result.appliedToCamera || urgent) {
+                    pipTransform = result.transform
+                }
+            }
             .onFailure {
                 val message = it.message ?: "Não foi possível reposicionar a câmera."
                 if (phase == DualCameraPhase.RECORDING || phase == DualCameraPhase.STARTING) {
@@ -182,7 +187,6 @@ fun DualCameraScreen(
                 onStarted = {
                     if (phase == DualCameraPhase.STARTING) {
                         recordingStartedAt = SystemClock.elapsedRealtime()
-                        elapsedMillis = 0L
                         phase = DualCameraPhase.RECORDING
                     }
                 },
@@ -202,7 +206,7 @@ fun DualCameraScreen(
         }
     }
 
-    LaunchedEffect(permissionsGranted, retryKey, owner, previewView) {
+    LaunchedEffect(permissionsGranted, retryKey, owner) {
         if (!permissionsGranted) return@LaunchedEffect
         phase = DualCameraPhase.PREPARING
         errorMessage = null
@@ -225,12 +229,6 @@ fun DualCameraScreen(
         }
     }
 
-    LaunchedEffect(phase, recordingStartedAt) {
-        while (phase == DualCameraPhase.RECORDING) {
-            elapsedMillis = SystemClock.elapsedRealtime() - recordingStartedAt
-            delay(100)
-        }
-    }
     LaunchedEffect(phase) {
         when (phase) {
             DualCameraPhase.RECORDING -> teleprompterState.onRecordingStarted(teleprompterSettings)
@@ -302,6 +300,8 @@ fun DualCameraScreen(
         val canvasWidth = minOf(maxWidth, maxHeight * outputAspect)
         val canvasHeight = canvasWidth / outputAspect
 
+        val pipTransformState = rememberUpdatedState(pipTransform)
+
         Box(
             Modifier.size(canvasWidth, canvasHeight)
                 .background(Color.Black)
@@ -312,6 +312,7 @@ fun DualCameraScreen(
         ) {
             AndroidView(
                 factory = { previewView },
+                update = {},
                 modifier = Modifier.fillMaxSize(),
             )
             if (!chromeVisible) {
@@ -376,14 +377,24 @@ fun DualCameraScreen(
                             )
                         }
                         .pointerInput(canvasWidthPx, canvasHeightPx, phase) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                applyPip(
-                                    pipTransform.copy(
-                                        centerX = pipTransform.centerX + pan.x / canvasWidthPx,
-                                        centerY = pipTransform.centerY + pan.y / canvasHeightPx,
-                                        width = pipTransform.width * zoom,
-                                    ),
-                                )
+                            while (true) {
+                                awaitEachGesture {
+                                    var draft = pipTransformState.value
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        draft = draft.copy(
+                                            centerX = draft.centerX + pan.x / canvasWidthPx,
+                                            centerY = draft.centerY + pan.y / canvasHeightPx,
+                                            width = draft.width * zoom,
+                                        )
+                                        pipTransform = DualCameraGeometry.constrain(draft)
+                                        runCatching { controller.updatePip(draft, urgent = false) }
+                                    }
+                                    controller.flushPendingPip()?.let { result ->
+                                        if (result.appliedToCamera) {
+                                            pipTransform = result.transform
+                                        }
+                                    }
+                                }
                             }
                         },
                 )
@@ -401,7 +412,7 @@ fun DualCameraScreen(
         if (chromeVisible || phase !in setOf(DualCameraPhase.READY, DualCameraPhase.RECORDING)) {
             DualCameraTopBar(
                 phase = phase,
-                elapsedMillis = elapsedMillis,
+                recordingStartedAt = recordingStartedAt,
                 onBack = {
                     if (phase == DualCameraPhase.RECORDING || phase == DualCameraPhase.STARTING) {
                         confirmStop = true
@@ -546,11 +557,22 @@ fun DualCameraScreen(
 @Composable
 private fun DualCameraTopBar(
     phase: DualCameraPhase,
-    elapsedMillis: Long,
+    recordingStartedAt: Long,
     onBack: () -> Unit,
     onHideControls: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    var elapsedMillis by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(phase, recordingStartedAt) {
+        if (phase != DualCameraPhase.RECORDING) {
+            elapsedMillis = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            elapsedMillis = SystemClock.elapsedRealtime() - recordingStartedAt
+            delay(250)
+        }
+    }
     Row(
         modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.74f))
             .statusBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),

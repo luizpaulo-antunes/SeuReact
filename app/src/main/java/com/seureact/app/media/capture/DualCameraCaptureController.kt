@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Range
 import android.util.Rational
+import android.util.Size
 import android.view.Surface
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraEffect
@@ -22,6 +23,7 @@ import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.media3.effect.Media3Effect
 import androidx.camera.video.FallbackStrategy
@@ -47,6 +49,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 class DualCameraUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+data class DualCameraPipUpdateResult(
+    val transform: DualCameraPipTransform,
+    val appliedToCamera: Boolean,
+)
+
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class DualCameraCaptureController(private val context: Context) {
     private var provider: ProcessCameraProvider? = null
@@ -60,6 +67,7 @@ class DualCameraCaptureController(private val context: Context) {
     private var frontIsPip = true
     private var pipTransform = DualCameraPipTransform()
     private val pipCorrectionEffect = DualCameraPipCorrectionEffect(pipTransform)
+    private val pipUpdateThrottler = DualCameraPipUpdateThrottler()
     @Volatile private var effectError: Throwable? = null
 
     val isRecording: Boolean get() = recording != null
@@ -98,14 +106,19 @@ class DualCameraCaptureController(private val context: Context) {
             .setTargetRotation(targetRotation)
             .setTargetFrameRate(STABLE_FRAME_RATE)
             .build()
+        val previewSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(PREVIEW_MAX_WIDTH, PREVIEW_MAX_HEIGHT),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                ),
+            )
+            .build()
         val previewUseCase = Preview.Builder()
             .setTargetRotation(targetRotation)
             .setTargetFrameRate(STABLE_FRAME_RATE)
-            .setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                    .build(),
-            )
+            .setResolutionSelector(previewSelector)
             .build()
             .also { it.surfaceProvider = view.surfaceProvider }
         effectError = null
@@ -167,17 +180,43 @@ class DualCameraCaptureController(private val context: Context) {
         media3Effect = outputEffect
         pipTransform = nextPipTransform
         frontIsPip = nextFrontIsPip
+        pipUpdateThrottler.reset()
         releasePending = false
         view.scaleX = 1f
     }
 
     @MainThread
-    fun updatePip(transform: DualCameraPipTransform): DualCameraPipTransform {
+    fun updatePip(
+        transform: DualCameraPipTransform,
+        urgent: Boolean = true,
+    ): DualCameraPipUpdateResult {
         val constrained = DualCameraGeometry.constrain(transform)
+        if (!pipUpdateThrottler.shouldApplyNow(urgent, constrained, pipTransform)) {
+            pipUpdateThrottler.defer(constrained)
+            return DualCameraPipUpdateResult(transform = constrained, appliedToCamera = false)
+        }
+        commitPip(constrained)
+        return DualCameraPipUpdateResult(transform = constrained, appliedToCamera = true)
+    }
+
+    @MainThread
+    fun flushPendingPip(): DualCameraPipUpdateResult? {
+        val pending = pipUpdateThrottler.onGestureEnded() ?: return null
+        if (pending == pipTransform) return DualCameraPipUpdateResult(pending, appliedToCamera = false)
+        commitPip(pending)
+        return DualCameraPipUpdateResult(pending, appliedToCamera = true)
+    }
+
+    @MainThread
+    private fun commitPip(constrained: DualCameraPipTransform) {
+        if (constrained == pipTransform) {
+            pipUpdateThrottler.defer(constrained)
+            return
+        }
         applyComposition(frontIsPip, constrained)
         pipCorrectionEffect.updateTransform(constrained)
         pipTransform = constrained
-        return constrained
+        pipUpdateThrottler.markCommitted()
     }
 
     @MainThread
@@ -355,6 +394,8 @@ class DualCameraCaptureController(private val context: Context) {
         const val BACKGROUND_Z_ORDER = 0
         const val PIP_Z_ORDER = 1
         const val PIP_BORDER_RATIO = 0.035f
+        const val PREVIEW_MAX_WIDTH = 1280
+        const val PREVIEW_MAX_HEIGHT = 720
         val STABLE_FRAME_RATE: Range<Int> = Range(30, 30)
         val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
     }
