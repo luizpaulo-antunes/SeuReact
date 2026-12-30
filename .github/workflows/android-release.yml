@@ -23,12 +23,30 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Restore signing key for published APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SEUREACT_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            echo "::error::Configure SEUREACT_KEYSTORE_BASE64 or sign and upload the APK locally."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
       - name: Unit tests, lint and debug APK
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
-      - name: Rename APK
+      - name: Verify signing certificate and rename APK
         run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/seureact-cert.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 29c69a0a22038c15c1012a831d9db0bd9619bdb60728ada10557fe32665bf1c9' "$RUNNER_TEMP/seureact-cert.txt"
           VERSION="${GITHUB_REF_NAME#v}"
-          cp app/build/outputs/apk/debug/app-debug.apk "SeuReact-${VERSION}.apk"
+          cp "$APK" "SeuReact-${VERSION}.apk"
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$HOME/.android/debug.keystore"
       - name: Release notes from changelog
         id: notes
         run: |
