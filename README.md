@@ -43,6 +43,8 @@ O teleprompter começa oculto. Mostrar ou ocultar o painel guarda sua escolha pa
 
 O botão `Gravar com DualCam` abre um fluxo separado, sem vídeo de origem. Quando o aparelho expõe um par concorrente compatível, a câmera traseira ocupa o quadro e a frontal aparece em um círculo que pode ser arrastado, redimensionado e trocado com a câmera principal antes ou durante a gravação. Ao parar, a composição entra automaticamente na pós-edição como uma faixa única; nela é possível dividir, excluir trechos, gerar e estilizar legendas antes de publicar o MP4 em `Filmes/SeuReact`.
 
+Na série candidata `0.3.3-rc`, o DualCam aplica o primeiro ajuste da janela circular imediatamente. Durante um arraste ou uma pinça, o app limita a frequência dos ajustes para reduzir travamentos e aplica o enquadramento final ao soltar os dedos. A prévia usa até 720p e a gravação prioriza HD conforme o suporte do aparelho.
+
 ## Requisitos
 
 - Android Studio com JDK 17.
@@ -54,6 +56,10 @@ O modo de reação funciona a partir do Android 10. O DualCam simultâneo requer
 O Gradle Wrapper 8.11.1 está incluído no repositório.
 
 ## Compilar e instalar
+
+Para instalar um APK pronto, baixe o arquivo `SeuReact-<versão>.apk` na [página de releases](https://github.com/luizpaulo-antunes/SeuReact/releases). Ao enviar uma tag `v*`, o GitHub Actions executa os testes unitários e o lint, compila o APK e confere o certificado de assinatura antes de publicar. Versões `-rc.` e `-beta.` aparecem como pré-lançamentos.
+
+Para compilar localmente:
 
 1. Abra a raiz no Android Studio e aguarde o sync.
 2. Se necessário, defina `sdk.dir=/caminho/do/Android/sdk` em `local.properties`.
@@ -103,7 +109,7 @@ Use vídeos curtos antes dos cenários longos e confira duração, sincronia lab
 - O compositor Media3 é uma API marcada como instável; está isolado atrás de `ReactionExporter` para permitir troca por um pipeline MediaCodec/OpenGL próprio.
 - O crop e a máscara da câmera usam um efeito OpenGL que preserva as dimensões recebidas do decoder, evitando renegociação entre segmentos. Valide o pipeline nos aparelhos e GPUs que representam o público-alvo.
 - Arquivos HDR são tratados pelo comportamento padrão do Transformer; a matriz de validação deve incluir aparelhos e codecs usados pelo público-alvo.
-- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX. A candidata `0.3.0-rc.13` acrescenta teleprompter aos três modos de gravação e troca dinâmica entre câmera e vídeo nas reações horizontais, mantendo o Whisper `base` INT8 embarcado para legendas em português sem depender do serviço de voz do aparelho.
+- A disponibilidade do DualCam depende do par de câmeras concorrentes exposto pelo fabricante ao CameraX.
 
 ## Privacidade e arquivos
 
